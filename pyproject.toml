@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "legal-writing-deai"
-version = "0.1.0"
+version = "0.2.0"
 description = "中文法律文书去 AI 化改稿 Agent Skill：全领域体例规则 + 零依赖确定性核验门 + Word (.docx) 原生修订输出"
 readme = "README.md"
 requires-python = ">=3.10"

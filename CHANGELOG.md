@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 - 2026-12-12
+
+- **模块 A（实务规则与范例深化）**：新增「AI 法律逻辑滑坡」专项防线（禁把主张/辩称写为既定事实、禁互换法定模态词 `应当/必须/不得/禁止/可以/有权`、禁伪权威空背书、禁法定术语简称与跨部门混用）；扩充至 8 组全虚构前后对照示例（新增「轻改/标准/精简」三档对照、最高法要素式起诉状短格、庭审书面质证意见、二审民事上诉状）。
+- **模块 B（改前打标 + 高危盲区核验）**：`verify_deai.py`（仍纯 Python 标准库零依赖）新增 `--audit-only` 单文件改前扫雷模式（自动输出 AI 味定位与第 0 步待锁定清单）；新增书名号 `《...》` 全称守恒、中文数字期限守恒（自动掩码日期防误判）、法定模态词频次审计、法定术语禁简写守卫、扩充版中国大模型 AI 味指纹库（忽略直接引文内字句）、`ai_cleanup_rate` 清零率统计及 `--allow-term` / `--extra-ai-word` / `--config` 自定义词表支持。
+- **模块 C（Word 原生审阅跃升）**：`docx_track_changes.py` 新增中文修订语义去碎片合并（默认合并孤立 1–2 字虚字/标点桥，支持 `--raw-diff` 关闭）、安全解锁合并单元格表格（支持最高法要素式起诉状 `.docx` 表格修订且不破坏 `gridSpan`/`vMerge`），以及通过 `--notes-json` 或内联 `note` 将实质修改清单直接写入 Microsoft Word 原生批注（`word/comments.xml`，支持向已有批注文档无损追加并附完整 OOXML 校验）。
+- **模块 D（单一事实源导出）**：新增 `references/genres.json` 与 `scripts/export_prompts.py`，支持一键导出网页大模型直贴 Prompt（已同步提交 [prompts/standalone-web-prompt.md](prompts/standalone-web-prompt.md)）及严格兼容 `cn-lawyer-ai-toolbox` `AI-02` 的 JSON / TypeScript 片段。
+
 ## 0.1.0 - 2026-12-12
 
 - 独立拆分并整合中国法律文书去 AI 化改稿 Skill（`skills/legal-writing-deai/`），逐字保留核心 7 条原始规则并按渐进披露拆分为 `SKILL.md` + `references/` + `scripts/`。

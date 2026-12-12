@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/badge/license-Apache_2.0-1B3A5C)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
 
-**中文法律文书「去 AI 味」本地优先 Agent Skill：12 类全领域法律文书体例规则 + 零依赖确定性核验门 + Microsoft Word (`.docx`) 原生修订（Track Changes）对比生成。**
+**中文法律文书「去 AI 味」本地优先 Agent Skill：12 类全领域法律文书体例规则 + 改前扫雷/改后零依赖确定性核验门 + Microsoft Word (`.docx`) 原生修订与审阅批注生成 + 单一事实源提示词导出。**
 
 将 AI 生成的法律分析报告腔改写为资深中国执业律师的实务笔法——**只改表达，不改法律含义**；先交付完整改稿，再以 7 列表格单列可能影响法律含义的修改交律师确认，并用本地脚本硬核验数字、案号、法条、证据编号与直接引文零丢失、零编造。
 
@@ -47,19 +47,25 @@ flowchart LR
 - 非诉函件、常法报告、情况说明严格**保留固有体例**，不强行套四段式；
 - 提供 **轻改 / 标准（默认）/ 精简** 三档力度，兼顾“临开庭微调”与“AI 报告腔重构”。
 
-### 2. 零第三方依赖的确定性校验门（`verify_deai.py`）
+### 2. 改前扫雷 + 改后零依赖确定性核验门（`verify_deai.py`）
 
 纯 Python 3.10+ 标准库实现（连 `.docx` 读取都走标准库 `zipfile` + XML 解析），不装任何第三方包即可运行：
-- **FAIL 红线拦截**：脱敏占位符（如 `[公司主体A]`、`[当事人甲]`）丢失/变更、案号丢失或疑似编造新增、法条/司法解释文号丢失或新增、证据编号/卷宗页码/公证号/哈希丢失、日期/金额/大写金额/比例变化、引号内直接引文被篡改、新出现“同上/此处省略”偷懒截断；
-- **WARN 复核预警**：法条中文/阿拉伯数字写法变化、期限数字变化、证明程度/责任形态/否定限定词频次偏移、固定程序性表述减少、残留 AI 词或 `**加粗**：` 清单排版腔、长文异常缩水（防摘要化丢事实）。
+- **改前自动打标（`--audit-only`）**：动手改稿前一键定位初稿全部 AI 味指纹，并自动抽出第 0 步待锁定敏感清单；
+- **FAIL 红线拦截**：脱敏占位符（如 `[公司主体A]`、`[当事人甲]`）丢失/变更、案号丢失或疑似编造新增、法条/司法解释文号丢失或新增、书名号 `《...》` 合同/作品/法规全称丢失或新增、证据编号/卷宗页码/公证号/哈希丢失、日期/金额/大写金额/比例变化、引号内直接引文被篡改、新出现“同上/此处省略”偷懒截断；
+- **WARN 复核预警**：法条中文/阿拉伯数字写法变化、阿拉伯与中文数字期限（如“十五日”“六个月”）变化、法定模态词（`应当/必须/不得/禁止/可以/有权`）偏移、证明程度/责任形态/否定限定词及例外短语（`除……外/除非`）变化、法定术语简写（如“信息网络传播权”→“信网权”）、固定程序性表述减少、残留 AI 词/伪权威背书/标点混排/加粗清单腔（自动统计 `ai_cleanup_rate` 清零率）、长文异常缩水，支持 `--allow-term` / `--extra-ai-word` / `--config` 自定义词表。
 
-### 3. Microsoft Word 原生修订（`docx_track_changes.py`）
+### 3. Microsoft Word 原生修订 + 审阅批注（`docx_track_changes.py`）
 
-直接操作原 `.docx` 的 OOXML（`word/document.xml`），保留原文档字体、字号、页边距、对齐与样式：
-- 生成包含标准 `<w:del>` / `<w:ins>` 修订标记的红线对比版 `.docx`，打开 Word 即可按「审阅 → 接受/拒绝」逐条确认；
-- 可同步生成排版一致的干净定稿 `.docx`；
-- 内置双向数学校验：**拒绝全部修订 == 原文档文本、接受全部修订 == 改稿文本（== 干净定稿）**；
-- 遇到已有未接受修订、域代码、超链接或内嵌图片的段落自动安全跳过并报告，绝不静默破坏原件。
+直接操作原 `.docx` 的 OOXML（`word/document.xml` 与 `word/comments.xml`），保留原文档字体、字号、页边距、对齐与样式：
+- **中文修订语义去碎片合并**：自动合并因巧合撞上孤立“的/了/，”造成的零碎补丁，生成整句/子句清爽 `<w:del>` / `<w:ins>` 红线（可用 `--raw-diff` 关闭）；
+- **实质修改清单同步写入 Word 原生批注**：通过 `--notes-json` 或 `--edits-json` 内联 `note` 字段，把「【改动性质】【原因】【建议】」直接挂在对应修订段落旁（支持向已有批注文档无损追加）；
+- **支持合并单元格表格（如最高法要素式起诉状 `.docx`）**：安全修订单元格内纯文本段落，绝不破坏 `gridSpan`/`vMerge` 合并结构；
+- **双向数学校验**：拒绝全部修订 == 原文档、接受全部修订 == 改稿（== 干净定稿），并校验全部批注锚点、关系与 Content_Types 合法。
+
+### 4. 单一事实源导出（普通网页大模型 & AI 工具箱复用）
+
+- 不用编程 Agent 的同行可直接复制 [prompts/standalone-web-prompt.md](prompts/standalone-web-prompt.md) 贴入 DeepSeek / Kimi / Claude / ChatGPT 网页端；
+- 开发者可运行 `scripts/export_prompts.py` 从 `references/genres.json` 一键导出网页 Prompt（支持指定体例和轻/标准/精简三档）或对齐 `cn-lawyer-ai-toolbox` `AI-02` 的 JSON / TypeScript 片段。
 
 ---
 
@@ -99,20 +105,28 @@ python scripts/run_demo.py --clean
 ### 常用命令行用法
 
 ```bash
-# 1. 核验改稿（支持 .txt / .md / .docx，纯标准库零依赖）
+# 1. 改前自动扫雷与第 0 步打标（纯标准库零依赖）
+python skills/legal-writing-deai/scripts/verify_deai.py --audit-only original.docx --json pre_audit.json
+
+# 2. 改后确定性核验（支持 .txt / .md / .docx，支持自定义词表）
 python skills/legal-writing-deai/scripts/verify_deai.py original.docx revised.md --strip-sections --strict
 
-# 2. 对 Word 原件生成原生修订版 + 干净稿（不覆盖原件）
+# 3. 生成 Word 原生修订版 + 右侧实质修改批注 + 干净定稿（不覆盖原件）
 python skills/legal-writing-deai/scripts/docx_track_changes.py original.docx revised.md \
   --strip-sections \
+  --notes-json notes.json \
   --output original_去AI味修订版.docx \
   --clean-output original_去AI味干净稿.docx \
   --author "Legal-DeAI" \
   --verify-json redline_verify.json
 
-# 3. 精确段落映射模式（先导出段落索引，按 paragraph_index 精准生成修订）
+# 4. 精确段落映射模式（支持最高法要素式起诉状合并单元格表格）
 python skills/legal-writing-deai/scripts/docx_track_changes.py original.docx --dump-paragraphs paragraphs.json
 python skills/legal-writing-deai/scripts/docx_track_changes.py original.docx --edits-json edits.json -o redline.docx
+
+# 5. 从单一事实源导出网页版 Prompt 或 AI 工具箱 AI-02 配置
+python skills/legal-writing-deai/scripts/export_prompts.py --format web-prompt --genre 02 --intensity standard
+python skills/legal-writing-deai/scripts/export_prompts.py --format toolbox-ts
 ```
 
 ---

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import re
 import sys
@@ -9,6 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "skills" / "legal-writing-deai"
 PACK_SCRIPT = ROOT / "scripts" / "pack_skill.py"
+EXPORT_SCRIPT = SKILL_DIR / "scripts" / "export_prompts.py"
 
 ORIGINAL_SEVEN_RULES = [
     "目标：使文书接近经验丰富的中国诉讼律师实际撰写的风格，而不是AI生成的法律分析报告。",
@@ -33,6 +35,15 @@ FORBIDDEN_PRIVATE_PATTERNS = [
 ]
 
 
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def test_skill_preserves_original_seven_rules_verbatim():
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     for line in ORIGINAL_SEVEN_RULES:
@@ -45,6 +56,37 @@ def test_skill_markdown_relative_links_exist():
         assert (SKILL_DIR / target).is_file(), f"Broken skill link: {target}"
 
 
+def test_genres_json_has_twelve_complete_genres():
+    data = json.loads((SKILL_DIR / "references" / "genres.json").read_text(encoding="utf-8"))
+    genres = data["genres"]
+    assert len(genres) == 12
+    codes = [g["code"] for g in genres]
+    assert codes == [f"{i:02d}" for i in range(1, 13)]
+    for g in genres:
+        assert g["group"] and g["label"] and g["preset_instruction"]
+        assert g["structure_mode"] in ("four_stage", "preserve_genre")
+
+
+def test_export_prompts_single_source_and_standalone_sync():
+    exp = _load_module("export_prompts", EXPORT_SCRIPT)
+    genres = exp.load_genres()
+    payload = exp.build_toolbox_payload(genres)
+    assert payload["id"] == "de-ai-polish"
+    assert payload["code"] == "AI-02"
+    assert len(payload["presetOptions"]) == 12
+    assert "法定模态词" in payload["systemPrompt"]
+    assert "加粗小标题" in payload["systemPrompt"]
+
+    ts_code = exp.render_toolbox_ts(payload)
+    assert "id: 'de-ai-polish'" in ts_code
+    assert "presetOptions: [" in ts_code
+    assert "systemPrompt: `" in ts_code
+
+    rendered_web = exp.render_web_prompt(genres)
+    committed_web = (ROOT / "prompts" / "standalone-web-prompt.md").read_text(encoding="utf-8")
+    assert rendered_web == committed_web, "prompts/standalone-web-prompt.md is out of sync with export_prompts.py"
+
+
 def test_public_repo_privacy_guard():
     scan_exts = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".txt"}
     skip_dirs = {".git", "__pycache__", "demo-output", "dist", ".pytest_cache"}
@@ -53,7 +95,6 @@ def test_public_repo_privacy_guard():
             continue
         if any(part in skip_dirs for part in path.parts):
             continue
-        # Skip the test file itself where patterns are defined
         if path.resolve() == Path(__file__).resolve():
             continue
         content = path.read_text(encoding="utf-8")
@@ -62,12 +103,7 @@ def test_public_repo_privacy_guard():
 
 
 def test_pack_skill_reproducible(tmp_path: Path):
-    spec = importlib.util.spec_from_file_location("pack_skill", PACK_SCRIPT)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["pack_skill"] = mod
-    spec.loader.exec_module(mod)
-
+    mod = _load_module("pack_skill", PACK_SCRIPT)
     out1 = tmp_path / "run1"
     out2 = tmp_path / "run2"
     a1 = mod.pack_skills(ROOT, out1)
@@ -78,9 +114,11 @@ def test_pack_skill_reproducible(tmp_path: Path):
     with zipfile.ZipFile(a1[0], "r") as zf:
         names = set(zf.namelist())
     assert "legal-writing-deai/SKILL.md" in names
+    assert "legal-writing-deai/references/genres.json" in names
     assert "legal-writing-deai/references/genres.md" in names
     assert "legal-writing-deai/references/patterns.md" in names
     assert "legal-writing-deai/references/examples.md" in names
     assert "legal-writing-deai/scripts/verify_deai.py" in names
     assert "legal-writing-deai/scripts/docx_track_changes.py" in names
+    assert "legal-writing-deai/scripts/export_prompts.py" in names
     assert all("/evals/" not in n for n in names)

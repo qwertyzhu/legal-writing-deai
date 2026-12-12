@@ -32,18 +32,40 @@ def _cats(report: dict, severity: str | None = None) -> set[str]:
 def test_clean_revision_passes_zero_fail():
     orig = (
         "在当前数字经济背景下，被告[公司主体A]于2026年1月10日向原告支付人民币50,000元（见证据1）。"
-        "合同第3条约定：“乙方应在10个工作日内完成交付。”"
+        "《购销合同》第3条约定：“乙方应当在10个工作日内完成交付。”"
         "根据《民法典》第五百七十七条，综上所述，被告应当承担违约责任。"
     )
     rev = (
         "2026年1月10日，被告[公司主体A]向原告支付人民币50,000元（见证据1）。"
-        "合同第3条约定：“乙方应在10个工作日内完成交付。”"
-        "依据《民法典》第五百七十七条，综上所述，被告应承担违约责任。"
+        "《购销合同》第3条约定：“乙方应当在10个工作日内完成交付。”"
+        "依据《民法典》第五百七十七条，综上所述，被告应当承担违约责任。"
     )
     report = vmod.verify_texts(orig, rev)
     assert report["status"] == "PASS"
     assert report["summary"]["fail_count"] == 0
     assert report["summary"]["warn_count"] == 0
+    assert report["summary"]["original_ai_hits"] >= 1
+    assert report["summary"]["revised_ai_hits"] == 0
+    assert report["summary"]["ai_cleanup_rate"] == 1.0
+
+
+def test_pre_edit_audit_only_scans_fingerprints_and_locks():
+    draft = (
+        "案号：（2026）测0105民初0001号\n"
+        "在当前背景下，被告[公司主体A]于2026年3月1日签订《年度采购框架协议》，"
+        "根据司法实践通说，其公然无视合同约定，应当在十五日内支付人民币50万元！\n"
+        "合同约定：“甲方可以解除合同。”"
+    )
+    audit = vmod.audit_draft(draft)
+    assert audit["mode"] == "audit_only"
+    assert audit["summary"]["ai_total_hits"] >= 4
+    locked = audit["locked_elements"]
+    assert "[公司主体A]" in locked["placeholders"]
+    assert "（2026）测0105民初0001号" in locked["case_numbers"]
+    assert "《年度采购框架协议》" in locked["book_titles"]
+    assert "十五日" in locked["durations"]
+    assert "应当" in locked["legal_modal_verbs"]
+    assert "可以" in locked["legal_modal_verbs"]
 
 
 def test_detects_missing_placeholder_as_fail():
@@ -55,15 +77,78 @@ def test_detects_missing_placeholder_as_fail():
 
 
 def test_detects_hallucinated_case_and_statute_as_fail():
-    orig = "被告逾期付款，依据《民法典》第五百七十七条应承担违约责任。"
+    orig = "被告逾期付款，依据《民法典》第五百七十七条应当承担违约责任。"
     rev = (
         "被告逾期付款，依据《民法典》第五百七十七条、第五百八十五条"
-        "及（2025）京0105民初9999号判决，应承担违约责任。"
+        "及（2025）京0105民初9999号判决，应当承担违约责任。"
     )
     report = vmod.verify_texts(orig, rev)
     assert report["status"] == "FAIL"
     assert "case_numbers" in _cats(report, "FAIL")
     assert "statute_citations" in _cats(report, "FAIL")
+
+
+def test_book_titles_conservation_fail_vs_prc_prefix_warn():
+    orig = "依据《中华人民共和国民法典》及双方签订的《软件定制开发补充协议（二）》，被告违约。"
+    rev_drop = "依据《中华人民共和国民法典》及双方签订的《补充协议》，被告违约。"
+    rep_drop = vmod.verify_texts(orig, rev_drop)
+    assert rep_drop["status"] == "FAIL"
+    assert "book_titles" in _cats(rep_drop, "FAIL")
+
+    rev_prefix = "依据《民法典》及双方签订的《软件定制开发补充协议（二）》，被告违约。"
+    rep_prefix = vmod.verify_texts(orig, rev_prefix)
+    assert "book_titles" not in _cats(rep_prefix, "FAIL")
+    assert "book_titles" in _cats(rep_prefix, "WARN")
+
+
+def test_chinese_durations_and_date_masking():
+    orig = "2026年4月10日签收通知，被告须在十五日内完成整改，保修期为六个月。"
+    rev_same_value = "2026年4月10日签收通知，被告须在15日内完成整改，保修期为6个月。"
+    rep_same = vmod.verify_texts(orig, rev_same_value)
+    assert "durations" not in _cats(rep_same)
+
+    rev_changed = "2026年4月10日签收通知，被告须在十日内完成整改，保修期为六个月。"
+    rep_changed = vmod.verify_texts(orig, rev_changed)
+    assert "durations" in _cats(rep_changed, "WARN")
+
+
+def test_legal_modal_verbs_and_statutory_term_abbreviation_guard():
+    orig = "被告侵害原告信息网络传播权，应当停止侵害并支付违约金人民币50,000元。"
+    rev = "被告侵害原告信网权，可以停止侵害并支付罚金人民币50,000元。"
+    report = vmod.verify_texts(orig, rev)
+    warns = _cats(report, "WARN")
+    assert "legal_modal_verbs" in warns
+    assert "statutory_terms" in warns
+
+
+def test_expanded_ai_fingerprints_ignore_verbatim_quotes():
+    orig = "合同原话：“本项目旨在实现全链路赋能！”\n除此之外，被告未付款。"
+    rev = "合同原话：“本项目旨在实现全链路赋能！”\n被告未付款。"
+    rep = vmod.verify_texts(orig, rev)
+    assert "ai_residue" not in _cats(rep)
+
+    bad_rev = (
+        "此外，被告显系公然违约；同时，结合司法实践通说，更重要的是，被告完全站不住脚！(见证据1)\n"
+        "事实层面如此，法律层面亦如此。"
+    )
+    bad_hits = vmod.scan_ai_fingerprints(bad_rev)
+    labels = {h["label"] for h in bad_hits}
+    assert "伪权威空背书" in labels
+    assert "空泛修饰与宣判腔" in labels
+    assert "正文感叹号滥用" in labels
+    assert "连环过渡词堆砌" in labels
+    assert "对称层面排比腔" in labels
+    assert "半角括号混排" in labels
+
+
+def test_custom_allow_terms_and_extra_ai_words():
+    orig = "原告主张被告违约，需赔偿损失。"
+    rev = "原告主张被告违约，强力赋能赔偿损失。"
+    rep1 = vmod.verify_texts(orig, rev, extra_ai_words=["强力赋能"])
+    assert "ai_residue" in _cats(rep1, "WARN")
+
+    rep2 = vmod.verify_texts(orig, rev, allow_terms={"赋能", "强力赋能"}, extra_ai_words=["强力赋能"])
+    assert "ai_residue" not in _cats(rep2)
 
 
 def test_statute_numeral_style_shift_is_warn_not_fail():
@@ -121,16 +206,6 @@ def test_warns_on_proof_standard_and_shrinkage():
     assert "length_shrinkage" in warns
 
 
-def test_extract_first_section_and_example_demo():
-    orig = (ROOT / "examples" / "civil-brief-ai-draft.md").read_text(encoding="utf-8")
-    rev_full = (ROOT / "examples" / "civil-brief-revised.md").read_text(encoding="utf-8")
-    part1 = vmod.extract_first_section(rev_full)
-    assert "第二部分" not in part1
-    assert "综上所述" in part1
-    report = vmod.verify_texts(orig, part1)
-    assert report["summary"]["fail_count"] == 0
-
-
 def test_exception_chu_does_not_false_positive_on_jiechu():
     orig = "被告逾期交付，原告有权解除合同。除双方另有书面约定外，违约方应赔偿损失。"
     rev_ok = "被告逾期交付，原告有权解除涉案合同，合同依法解除。除双方另有书面约定外，违约方应赔偿损失。"
@@ -140,6 +215,17 @@ def test_exception_chu_does_not_false_positive_on_jiechu():
     rev_drop = "被告逾期交付，原告有权解除合同。违约方应赔偿损失。"
     rep_drop = vmod.verify_texts(orig, rev_drop)
     assert "negation_limiters" in _cats(rep_drop, "WARN")
+
+
+def test_extract_first_section_and_example_demo():
+    orig = (ROOT / "examples" / "civil-brief-ai-draft.md").read_text(encoding="utf-8")
+    rev_full = (ROOT / "examples" / "civil-brief-revised.md").read_text(encoding="utf-8")
+    part1 = vmod.extract_first_section(rev_full)
+    assert "第二部分" not in part1
+    assert "综上所述" in part1
+    report = vmod.verify_texts(orig, part1)
+    assert report["summary"]["fail_count"] == 0
+    assert report["summary"]["ai_cleanup_rate"] == 1.0
 
 
 def test_stdlib_docx_reader(tmp_path: Path):

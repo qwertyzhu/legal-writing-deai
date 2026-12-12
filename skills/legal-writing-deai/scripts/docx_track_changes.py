@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Generate Microsoft Word native Track Changes (.docx redlines) for De-AI legal revisions.
+"""Generate Microsoft Word native Track Changes & Comments (.docx redlines) for De-AI revisions.
 
-Operates directly on the original `.docx` OOXML (`word/document.xml`) via `lxml` so
-existing typography, styles, margins, headers/footers, and table layouts stay intact.
+Operates directly on the original `.docx` OOXML (`word/document.xml`, and optionally
+`word/comments.xml`) via `lxml` so existing typography, styles, margins, headers/footers,
+and table layouts (including merged-cell tables such as SPC standardized pleading forms)
+stay intact.
 
-Two ways to supply revisions:
-  1. Explicit paragraph map (`--edits-json edits.json`): 100% deterministic mapping
-     `[{"paragraph_index": 2, "revised_text": "..."}]` (use `--dump-paragraphs` first).
-  2. Revised text/markdown/docx file (`revised_input`): aligns non-empty paragraphs
-     against the original editable paragraphs and emits character-level `<w:del>` /
-     `<w:ins>` revisions (plus whole-paragraph delete/insert when paragraph counts differ).
-
-Built-in bidirectional integrity verification guarantees:
-  - Rejecting all revisions in `redline.docx` == original `.docx` text
-  - Accepting all revisions in `redline.docx` == expected revised text (== `clean.docx`)
-  - Every `<w:ins>` / `<w:del>` has a unique `w:id`, valid `w:author`, and ISO-8601 `w:date`
+Key capabilities:
+  1. Explicit paragraph map (`--edits-json`) or aligned revised text (`revised_input`).
+  2. Semantic Chinese diff cleanup: merges tiny 1-2 char accidental equal bridges
+     (like isolated "的/了/，") between adjacent edits into clean clause-level redlines
+     (disable with `--raw-diff`).
+  3. Safe support for merged-cell tables (only nested sub-tables and unsafe complex
+     paragraphs with existing track changes, fields, hyperlinks, or drawings are skipped).
+  4. Native Microsoft Word Comments (`word/comments.xml`) via `--notes-json` or inline
+     `"note"` fields in `--edits-json`, attaching substantive legal-review reasons
+     directly beside the corresponding revised paragraphs without overwriting existing comments.
+  5. Built-in bidirectional OOXML integrity verification:
+       - Rejecting all revisions in `redline.docx` == original `.docx` (rejected state)
+       - Accepting all revisions in `redline.docx` == expected revised text (== `clean.docx`)
+       - Unique revision & comment `w:id`, valid `w:author`/`w:date`, valid `word/comments.xml`,
+         relationships, and `[Content_Types].xml` overrides.
 """
 
 from __future__ import annotations
@@ -39,6 +45,11 @@ except ImportError as exc:  # pragma: no cover
 
 W_URI = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 XML_URI = "http://www.w3.org/XML/1998/namespace"
+REL_URI = "http://schemas.openxmlformats.org/package/2006/relationships"
+CT_URI = "http://schemas.openxmlformats.org/package/2006/content-types"
+COMMENTS_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
+COMMENTS_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"
+
 W = f"{{{W_URI}}}"
 XML_SPACE = f"{{{XML_URI}}}space"
 SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
@@ -46,6 +57,7 @@ SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
 
 def _parse_xml(xml_bytes: bytes) -> etree._Element:
     return etree.fromstring(xml_bytes, parser=SAFE_XML_PARSER)
+
 
 # Elements inside a paragraph that signal complex structure we refuse to mutate silently.
 UNSAFE_PARA_TAGS = {
@@ -70,9 +82,11 @@ UNSAFE_PARA_TAGS = {
     f"{W}cr",
 }
 
+BRIDGE_FILLER_CHARS = set("的了在和与及并亦其该此于为之以对将把被给向从到，、；：。 ")
+
 
 class TrackChangesError(ValueError):
-    """Raised when DOCX redline generation or verification fails."""
+    """Raised when DOCX redline or comment generation/verification fails."""
 
 
 # ---------------------------------------------------------------------------
@@ -80,17 +94,15 @@ class TrackChangesError(ValueError):
 # ---------------------------------------------------------------------------
 
 
-def _is_merged_or_nested_table(tbl: etree._Element) -> bool:
+def _is_nested_table(tbl: etree._Element) -> bool:
     for elem in tbl.iter():
         if elem is not tbl and elem.tag == f"{W}tbl":
-            return True
-        if elem.tag in (f"{W}gridSpan", f"{W}vMerge"):
             return True
     return False
 
 
 def iter_editable_paragraphs(doc_root: etree._Element) -> list[tuple[etree._Element, str]]:
-    """Return top-level body paragraphs and simple (non-merged, non-nested) table cell paragraphs."""
+    """Return top-level body paragraphs and non-nested table cell paragraphs (merged cells allowed)."""
     body = doc_root.find(f"{W}body")
     if body is None:
         raise TrackChangesError("word/document.xml is missing <w:body>")
@@ -99,11 +111,12 @@ def iter_editable_paragraphs(doc_root: etree._Element) -> list[tuple[etree._Elem
         if child.tag == f"{W}p":
             found.append((child, "body"))
         elif child.tag == f"{W}tbl":
-            if _is_merged_or_nested_table(child):
+            if _is_nested_table(child):
                 continue
-            for tc in child.findall(f".//{W}tc"):
-                for p in tc.findall(f"{W}p"):
-                    found.append((p, "table_cell"))
+            for tr in child.findall(f"{W}tr"):
+                for tc in tr.findall(f"{W}tc"):
+                    for p in tc.findall(f"{W}p"):
+                        found.append((p, "table_cell"))
     return found
 
 
@@ -111,8 +124,7 @@ def paragraph_unsafe_reasons(p: etree._Element) -> list[str]:
     reasons: set[str] = set()
     for elem in p.iter():
         if elem.tag in UNSAFE_PARA_TAGS:
-            local = etree.QName(elem.tag).localname
-            reasons.add(local)
+            reasons.add(etree.QName(elem.tag).localname)
     return sorted(reasons)
 
 
@@ -161,7 +173,6 @@ def extract_document_paragraphs(docx_path: Path, mode: str = "current") -> list[
         return []
     out: list[str] = []
     for p in body.iter(f"{W}p"):
-        # Paragraph deletion / insertion markers on paragraph properties
         ppr = p.find(f"{W}pPr")
         p_rpr = ppr.find(f"{W}rPr") if ppr is not None else None
         p_is_deleted = p_rpr is not None and p_rpr.find(f"{W}del") is not None
@@ -172,6 +183,69 @@ def extract_document_paragraphs(docx_path: Path, mode: str = "current") -> list[
             continue
         out.append(extract_paragraph_text(p, mode=mode))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Semantic diff cleanup (Chinese clause-level de-fragmentation)
+# ---------------------------------------------------------------------------
+
+
+def _is_fragment_bridge(eq_text: str) -> bool:
+    if not eq_text:
+        return True
+    # Never swallow digits or brackets to keep numeric anchors clear
+    if any(ch.isdigit() or ch in "[]【】《》“”()" for ch in eq_text):
+        return False
+    if len(eq_text) <= 2:
+        return True
+    if len(eq_text) <= 3 and all(ch in BRIDGE_FILLER_CHARS for ch in eq_text):
+        return True
+    return False
+
+
+def cleanup_semantic_opcodes(
+    orig_text: str, opcodes: list[tuple[str, int, int, int, int]]
+) -> list[tuple[str, int, int, int, int]]:
+    """Merge tiny accidental equal bridges between adjacent edits into clean Chinese redlines."""
+    ops = list(opcodes)
+    changed = True
+    while changed:
+        changed = False
+        merged: list[tuple[str, int, int, int, int]] = []
+        idx = 0
+        while idx < len(ops):
+            # Merge adjacent non-equal ops
+            if (
+                idx + 1 < len(ops)
+                and ops[idx][0] != "equal"
+                and ops[idx + 1][0] != "equal"
+            ):
+                _, i1, _, j1, _ = ops[idx]
+                _, _, i2, _, j2 = ops[idx + 1]
+                tag = "replace" if (i2 > i1 and j2 > j1) else ("delete" if i2 > i1 else "insert")
+                merged.append((tag, i1, i2, j1, j2))
+                idx += 2
+                changed = True
+                continue
+            # Merge edit + tiny equal bridge + edit
+            if (
+                idx + 2 < len(ops)
+                and ops[idx][0] != "equal"
+                and ops[idx + 1][0] == "equal"
+                and ops[idx + 2][0] != "equal"
+                and _is_fragment_bridge(orig_text[ops[idx + 1][1] : ops[idx + 1][2]])
+            ):
+                _, i1, _, j1, _ = ops[idx]
+                _, _, i2, _, j2 = ops[idx + 2]
+                tag = "replace" if (i2 > i1 and j2 > j1) else ("delete" if i2 > i1 else "insert")
+                merged.append((tag, i1, i2, j1, j2))
+                idx += 3
+                changed = True
+                continue
+            merged.append(ops[idx])
+            idx += 1
+        ops = merged
+    return ops
 
 
 # ---------------------------------------------------------------------------
@@ -229,12 +303,15 @@ def _group_styled_runs(
     return runs
 
 
-def _next_revision_id(root: etree._Element) -> int:
+def _next_global_id(*roots: etree._Element | None) -> int:
     max_id = 0
-    for elem in root.iter():
-        val = elem.get(f"{W}id")
-        if val is not None and val.isdigit():
-            max_id = max(max_id, int(val))
+    for root in roots:
+        if root is None:
+            continue
+        for elem in root.iter():
+            val = elem.get(f"{W}id")
+            if val is not None and val.isdigit():
+                max_id = max(max_id, int(val))
     return max_id + 1
 
 
@@ -246,8 +323,9 @@ def _apply_paragraph_redline(
     iso_date: str,
     id_counter: list[int],
     clean_mode: bool = False,
+    semantic_cleanup: bool = True,
 ) -> tuple[int, int]:
-    """Mutate `<w:p>` in place with native `<w:del>`/`<w:ins>` (or clean runs). Returns (del_ops, ins_ops)."""
+    """Mutate `<w:p>` in place with native `<w:del>`/`<w:ins>` (or clean runs)."""
     orig_text, orig_styles = _extract_char_styles(p)
     if orig_text == new_text:
         return (0, 0)
@@ -266,15 +344,19 @@ def _apply_paragraph_redline(
         p.append(bm)
 
     matcher = SequenceMatcher(None, orig_text, new_text, autojunk=False)
+    opcodes = matcher.get_opcodes()
+    if semantic_cleanup and not clean_mode:
+        opcodes = cleanup_semantic_opcodes(orig_text, opcodes)
+
     del_ops = 0
     ins_ops = 0
 
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             for run in _group_styled_runs(orig_text[i1:i2], orig_styles[i1:i2], deleted=False):
                 p.append(run)
         elif tag in ("delete", "replace"):
-            if not clean_mode:
+            if not clean_mode and i2 > i1:
                 del_el = etree.Element(f"{W}del")
                 del_el.set(f"{W}id", str(id_counter[0]))
                 id_counter[0] += 1
@@ -284,7 +366,7 @@ def _apply_paragraph_redline(
                     del_el.append(run)
                 p.append(del_el)
                 del_ops += 1
-            if tag == "replace":
+            if tag == "replace" and j2 > j1:
                 ins_style = (
                     orig_styles[i1]
                     if i1 < len(orig_styles)
@@ -302,7 +384,7 @@ def _apply_paragraph_redline(
                     ins_el.append(_make_run(ins_text, ins_style, deleted=False))
                     p.append(ins_el)
                     ins_ops += 1
-        elif tag == "insert":
+        elif tag == "insert" and j2 > j1:
             ins_style = (
                 orig_styles[i1 - 1]
                 if i1 > 0 and orig_styles
@@ -412,6 +494,131 @@ def _make_inserted_paragraph(
 
 
 # ---------------------------------------------------------------------------
+# Native Word Comments (`word/comments.xml`) support
+# ---------------------------------------------------------------------------
+
+
+def _format_note_lines(note: dict | str) -> list[str]:
+    if isinstance(note, str):
+        return [ln for ln in note.splitlines() if ln.strip()] or [note]
+    if "text" in note and isinstance(note["text"], str):
+        return [ln for ln in note["text"].splitlines() if ln.strip()]
+    lines: list[str] = []
+    if note.get("change_type"):
+        lines.append(f"【改动性质】{note['change_type']}")
+    if note.get("reason"):
+        lines.append(f"【原因】{note['reason']}")
+    if note.get("suggestion"):
+        lines.append(f"【建议】{note['suggestion']}")
+    if not lines:
+        raise TrackChangesError(f"Empty comment note specification: {note}")
+    return lines
+
+
+def _attach_comment_to_paragraph(
+    p: etree._Element,
+    comments_root: etree._Element,
+    *,
+    note: dict | str,
+    author: str,
+    iso_date: str,
+    id_counter: list[int],
+) -> str:
+    cid = str(id_counter[0])
+    id_counter[0] += 1
+    note_author = note.get("author", author) if isinstance(note, dict) else author
+
+    # 1. Add <w:comment> into word/comments.xml
+    c_el = etree.SubElement(comments_root, f"{W}comment")
+    c_el.set(f"{W}id", cid)
+    c_el.set(f"{W}author", str(note_author))
+    c_el.set(f"{W}date", iso_date)
+    for line in _format_note_lines(note):
+        cp = etree.SubElement(c_el, f"{W}p")
+        cr = etree.SubElement(cp, f"{W}r")
+        ct = etree.SubElement(cr, f"{W}t")
+        ct.set(XML_SPACE, "preserve")
+        ct.text = line
+
+    # 2. Wrap paragraph content with <w:commentRangeStart> / <w:commentRangeEnd> + reference run
+    ppr = p.find(f"{W}pPr")
+    insert_pos = list(p).index(ppr) + 1 if ppr is not None else 0
+    c_start = etree.Element(f"{W}commentRangeStart")
+    c_start.set(f"{W}id", cid)
+    p.insert(insert_pos, c_start)
+
+    c_end = etree.Element(f"{W}commentRangeEnd")
+    c_end.set(f"{W}id", cid)
+    p.append(c_end)
+
+    ref_run = etree.Element(f"{W}r")
+    ref_rpr = etree.SubElement(ref_run, f"{W}rPr")
+    ref_style = etree.SubElement(ref_rpr, f"{W}rStyle")
+    ref_style.set(f"{W}val", "CommentReference")
+    c_ref = etree.SubElement(ref_run, f"{W}commentReference")
+    c_ref.set(f"{W}id", cid)
+    p.append(ref_run)
+
+    return cid
+
+
+def _ensure_comments_relationship(rels_bytes: bytes) -> bytes:
+    rels_root = _parse_xml(rels_bytes)
+    existing_ids: set[str] = set()
+    for rel in rels_root:
+        if rel.get("Type") == COMMENTS_REL_TYPE:
+            return rels_bytes
+        rid = rel.get("Id")
+        if rid:
+            existing_ids.add(rid)
+    num = 1
+    while f"rId{num}" in existing_ids:
+        num += 1
+    rel_el = etree.SubElement(rels_root, f"{{{REL_URI}}}Relationship")
+    rel_el.set("Id", f"rId{num}")
+    rel_el.set("Type", COMMENTS_REL_TYPE)
+    rel_el.set("Target", "comments.xml")
+    return etree.tostring(rels_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def _ensure_comments_content_type(ct_bytes: bytes) -> bytes:
+    ct_root = _parse_xml(ct_bytes)
+    for elem in ct_root:
+        if elem.get("PartName") == "/word/comments.xml":
+            return ct_bytes
+    ov = etree.SubElement(ct_root, f"{{{CT_URI}}}Override")
+    ov.set("PartName", "/word/comments.xml")
+    ov.set("ContentType", COMMENTS_CONTENT_TYPE)
+    return etree.tostring(ct_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def _write_modified_docx(
+    src: Path,
+    dst: Path,
+    new_document_xml: bytes,
+    *,
+    comments_xml: bytes | None = None,
+) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        names = set(zin.namelist())
+        for item in zin.infolist():
+            fname = item.filename
+            if fname == "word/document.xml":
+                zout.writestr(item, new_document_xml)
+            elif comments_xml is not None and fname == "word/comments.xml":
+                zout.writestr(item, comments_xml)
+            elif comments_xml is not None and fname == "word/_rels/document.xml.rels":
+                zout.writestr(item, _ensure_comments_relationship(zin.read(fname)))
+            elif comments_xml is not None and fname == "[Content_Types].xml":
+                zout.writestr(item, _ensure_comments_content_type(zin.read(fname)))
+            else:
+                zout.writestr(item, zin.read(fname))
+        if comments_xml is not None and "word/comments.xml" not in names:
+            zout.writestr("word/comments.xml", comments_xml)
+
+
+# ---------------------------------------------------------------------------
 # Alignment for revised text input
 # ---------------------------------------------------------------------------
 
@@ -441,7 +648,6 @@ def _read_revised_paragraphs(path: Path, strip_sections: bool = False) -> list[s
         line = raw_line.strip()
         if not line:
             continue
-        # Strip leading markdown heading hashes when aligning against Word paragraphs
         line = re.sub(r"^#{1,6}\s+", "", line)
         lines.append(line)
     return lines
@@ -453,18 +659,11 @@ def _paragraph_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
-def align_nonempty_paragraphs(orig_texts: list[str], rev_texts: list[str]) -> list[tuple[str, int | None, int | None]]:
-    """Align original non-empty paragraphs with revised non-empty paragraphs.
-
-    Returns operations:
-      ("pair", orig_pos, rev_pos)
-      ("delete", orig_pos, None)
-      ("insert", None, rev_pos)
-    """
+def align_nonempty_paragraphs(
+    orig_texts: list[str], rev_texts: list[str]
+) -> list[tuple[str, int | None, int | None]]:
+    """Align original non-empty paragraphs with revised non-empty paragraphs via DP similarity."""
     n, m = len(orig_texts), len(rev_texts)
-
-    # Dynamic programming alignment maximizing character similarity (even when n == m,
-    # a deleted paragraph plus an inserted paragraph elsewhere should not be force-paired).
     gap_penalty = -0.15
     dp = [[0.0] * (m + 1) for _ in range(n + 1)]
     bt = [[""] * (m + 1) for _ in range(n + 1)]
@@ -510,18 +709,8 @@ def align_nonempty_paragraphs(orig_texts: list[str], rev_texts: list[str]) -> li
 
 
 # ---------------------------------------------------------------------------
-# Write & verify DOCX
+# Verification engine (Track Changes + Comments)
 # ---------------------------------------------------------------------------
-
-
-def _write_modified_docx(src: Path, dst: Path, new_document_xml: bytes) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
-        for item in zin.infolist():
-            if item.filename == "word/document.xml":
-                zout.writestr(item, new_document_xml)
-            else:
-                zout.writestr(item, zin.read(item.filename))
 
 
 def verify_redline_docx(
@@ -529,14 +718,23 @@ def verify_redline_docx(
     redline_docx: Path,
     expected_accepted_paragraphs: list[str],
     clean_docx: Path | None = None,
+    expected_comment_ids: list[str] | None = None,
 ) -> dict:
-    """Verify OOXML structural health and bidirectional accept/reject text identity."""
+    """Verify OOXML structural health, comments integrity, and bidirectional accept/reject text identity."""
     orig_rejected_paras = extract_document_paragraphs(original_docx, mode="reject_all")
     rejected_paras = extract_document_paragraphs(redline_docx, mode="reject_all")
     accepted_paras = extract_document_paragraphs(redline_docx, mode="accept_all")
 
     with zipfile.ZipFile(redline_docx, "r") as zf:
+        zf_names = set(zf.namelist())
         root = _parse_xml(zf.read("word/document.xml"))
+        comments_root = _parse_xml(zf.read("word/comments.xml")) if "word/comments.xml" in zf_names else None
+        rels_root = (
+            _parse_xml(zf.read("word/_rels/document.xml.rels"))
+            if "word/_rels/document.xml.rels" in zf_names
+            else None
+        )
+        ct_root = _parse_xml(zf.read("[Content_Types].xml")) if "[Content_Types].xml" in zf_names else None
 
     rev_ids: list[str] = []
     xml_errors: list[str] = []
@@ -566,6 +764,34 @@ def verify_redline_docx(
     if duplicate_ids:
         xml_errors.append(f"Duplicate revision w:id values: {duplicate_ids}")
 
+    # Comments OOXML integrity check
+    exp_cids = expected_comment_ids or []
+    comments_verified = True
+    if exp_cids:
+        if comments_root is None:
+            xml_errors.append("Missing word/comments.xml despite added comments")
+            comments_verified = False
+        else:
+            defined_cids = {c.get(f"{W}id") for c in comments_root.findall(f"{W}comment")}
+            starts = [e.get(f"{W}id") for e in root.iter(f"{W}commentRangeStart")]
+            ends = [e.get(f"{W}id") for e in root.iter(f"{W}commentRangeEnd")]
+            refs = [e.get(f"{W}id") for e in root.iter(f"{W}commentReference")]
+            for cid in exp_cids:
+                if cid not in defined_cids:
+                    xml_errors.append(f"Comment id={cid} missing from word/comments.xml")
+                    comments_verified = False
+                if starts.count(cid) != 1 or ends.count(cid) != 1 or refs.count(cid) != 1:
+                    xml_errors.append(f"Comment id={cid} anchor mismatch (start/end/ref)")
+                    comments_verified = False
+        has_rel = rels_root is not None and any(r.get("Type") == COMMENTS_REL_TYPE for r in rels_root)
+        has_ct = ct_root is not None and any(e.get("PartName") == "/word/comments.xml" for e in ct_root)
+        if not has_rel:
+            xml_errors.append("Missing comments relationship in word/_rels/document.xml.rels")
+            comments_verified = False
+        if not has_ct:
+            xml_errors.append("Missing /word/comments.xml override in [Content_Types].xml")
+            comments_verified = False
+
     reject_matches_original = rejected_paras == orig_rejected_paras
     accept_matches_expected = accepted_paras == expected_accepted_paragraphs
     clean_matches_accept = True
@@ -575,6 +801,7 @@ def verify_redline_docx(
 
     ok = (
         not xml_errors
+        and comments_verified
         and reject_matches_original
         and accept_matches_expected
         and clean_matches_accept
@@ -584,11 +811,24 @@ def verify_redline_docx(
         "ins_elements": ins_count,
         "del_elements": del_count,
         "unique_revision_ids": len(set(rev_ids)),
+        "comments_added": len(exp_cids),
+        "comments_verified": comments_verified,
         "reject_matches_original": reject_matches_original,
         "accept_matches_expected": accept_matches_expected,
         "clean_matches_accept": clean_matches_accept,
         "xml_errors": xml_errors,
     }
+
+
+def _load_or_init_comments_root(zf: zipfile.ZipFile) -> etree._Element:
+    if "word/comments.xml" in zf.namelist():
+        return _parse_xml(zf.read("word/comments.xml"))
+    return etree.Element(f"{W}comments", nsmap={"w": W_URI})
+
+
+# ---------------------------------------------------------------------------
+# Entry points: edits JSON & text alignment
+# ---------------------------------------------------------------------------
 
 
 def generate_redline_from_edits(
@@ -597,10 +837,13 @@ def generate_redline_from_edits(
     output_docx: Path,
     *,
     clean_output_docx: Path | None = None,
+    notes: list[dict] | None = None,
     author: str = "Legal-DeAI",
+    comment_author: str = "Legal-DeAI-Review",
     iso_date: str | None = None,
+    semantic_cleanup: bool = True,
 ) -> dict:
-    """Apply explicit paragraph edits (`[{"paragraph_index": int, "revised_text": str}]`)."""
+    """Apply explicit paragraph edits (`[{"paragraph_index": int, "revised_text": str, "note"?: ...}]`)."""
     if original_docx.resolve() == output_docx.resolve():
         raise TrackChangesError("Refusing to overwrite original .docx in place.")
     if clean_output_docx and original_docx.resolve() == clean_output_docx.resolve():
@@ -610,15 +853,18 @@ def generate_redline_from_edits(
 
     with zipfile.ZipFile(original_docx, "r") as zf:
         xml_bytes = zf.read("word/document.xml")
+        existing_comments_root = _parse_xml(zf.read("word/comments.xml")) if "word/comments.xml" in zf.namelist() else None
+        comments_root = _load_or_init_comments_root(zf)
 
     redline_root = _parse_xml(xml_bytes)
     clean_root = _parse_xml(xml_bytes) if clean_output_docx else None
 
     redline_paras = iter_editable_paragraphs(redline_root)
     clean_paras = iter_editable_paragraphs(clean_root) if clean_root is not None else None
-    id_counter = [_next_revision_id(redline_root)]
+    id_counter = [_next_global_id(redline_root, existing_comments_root)]
 
     edit_map: dict[int, str | None] = {}
+    note_items: list[tuple[int, dict | str]] = []
     for item in edits:
         idx = item["paragraph_index"]
         if not isinstance(idx, int) or idx < 0 or idx >= len(redline_paras):
@@ -626,6 +872,14 @@ def generate_redline_from_edits(
         if idx in edit_map:
             raise TrackChangesError(f"Duplicate paragraph_index in edits: {idx}")
         edit_map[idx] = item.get("revised_text")
+        if item.get("note"):
+            note_items.append((idx, item["note"]))
+
+    for nitem in notes or []:
+        idx = nitem["paragraph_index"]
+        if not isinstance(idx, int) or idx < 0 or idx >= len(redline_paras):
+            raise TrackChangesError(f"Invalid note paragraph_index: {idx} (total editable: {len(redline_paras)})")
+        note_items.append((idx, nitem))
 
     modified = 0
     deleted = 0
@@ -646,24 +900,61 @@ def generate_redline_from_edits(
             deleted += 1
         else:
             d_ops, i_ops = _apply_paragraph_redline(
-                p, new_text, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=False
+                p,
+                new_text,
+                author=author,
+                iso_date=stamp,
+                id_counter=id_counter,
+                clean_mode=False,
+                semantic_cleanup=semantic_cleanup,
             )
             if clean_paras is not None:
                 _apply_paragraph_redline(
-                    clean_paras[idx][0], new_text, author=author, iso_date=stamp, id_counter=[0], clean_mode=True
+                    clean_paras[idx][0],
+                    new_text,
+                    author=author,
+                    iso_date=stamp,
+                    id_counter=[0],
+                    clean_mode=True,
+                    semantic_cleanup=False,
                 )
             if d_ops or i_ops:
                 modified += 1
 
+    added_cids: list[str] = []
+    for idx, note in note_items:
+        p, _ = redline_paras[idx]
+        cid = _attach_comment_to_paragraph(
+            p,
+            comments_root,
+            note=note,
+            author=comment_author,
+            iso_date=stamp,
+            id_counter=id_counter,
+        )
+        added_cids.append(cid)
+
     redline_bytes = etree.tostring(redline_root, xml_declaration=True, encoding="UTF-8", standalone=True)
-    _write_modified_docx(original_docx, output_docx, redline_bytes)
+    comments_bytes = (
+        etree.tostring(comments_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        if added_cids
+        else None
+    )
+    _write_modified_docx(original_docx, output_docx, redline_bytes, comments_xml=comments_bytes)
     if clean_output_docx and clean_root is not None:
         clean_bytes = etree.tostring(clean_root, xml_declaration=True, encoding="UTF-8", standalone=True)
         _write_modified_docx(original_docx, clean_output_docx, clean_bytes)
 
-    # Independent check against original + applied non-skipped edits
-    expected_from_orig = _compute_expected_accepted_for_edits(original_docx, edit_map, {s["paragraph_index"] for s in skipped})
-    verification = verify_redline_docx(original_docx, output_docx, expected_from_orig, clean_output_docx)
+    expected_from_orig = _compute_expected_accepted_for_edits(
+        original_docx, edit_map, {s["paragraph_index"] for s in skipped}
+    )
+    verification = verify_redline_docx(
+        original_docx,
+        output_docx,
+        expected_from_orig,
+        clean_output_docx,
+        expected_comment_ids=added_cids,
+    )
     if verification["status"] != "ok":
         raise TrackChangesError(f"Redline verification failed: {verification}")
 
@@ -672,6 +963,7 @@ def generate_redline_from_edits(
         "modified_paragraphs": modified,
         "deleted_paragraphs": deleted,
         "inserted_paragraphs": 0,
+        "comments_added": len(added_cids),
         "skipped_paragraphs": skipped,
         "verification": verification,
     }
@@ -685,8 +977,8 @@ def _compute_expected_accepted_for_edits(
     editable = iter_editable_paragraphs(root)
     p_to_idx = {id(p): i for i, (p, _) in enumerate(editable)}
     body = root.find(f"{W}body")
-    expected: list[str] = []
     assert body is not None
+    expected: list[str] = []
     for p in body.iter(f"{W}p"):
         idx = p_to_idx.get(id(p))
         if idx is not None and idx in edit_map and idx not in skipped_indices:
@@ -705,9 +997,13 @@ def generate_redline_from_text(
     output_docx: Path,
     *,
     clean_output_docx: Path | None = None,
+    notes: list[dict] | None = None,
     author: str = "Legal-DeAI",
+    comment_author: str = "Legal-DeAI-Review",
     iso_date: str | None = None,
     strip_sections: bool = False,
+    include_tables: bool = False,
+    semantic_cleanup: bool = True,
 ) -> dict:
     """Align non-empty paragraphs of original_docx with revised_input and emit OOXML Track Changes."""
     if original_docx.resolve() == output_docx.resolve():
@@ -722,19 +1018,20 @@ def generate_redline_from_text(
 
     with zipfile.ZipFile(original_docx, "r") as zf:
         xml_bytes = zf.read("word/document.xml")
+        existing_comments_root = _parse_xml(zf.read("word/comments.xml")) if "word/comments.xml" in zf.namelist() else None
+        comments_root = _load_or_init_comments_root(zf)
 
     redline_root = _parse_xml(xml_bytes)
     clean_root = _parse_xml(xml_bytes) if clean_output_docx else None
 
     redline_editable = iter_editable_paragraphs(redline_root)
     clean_editable = iter_editable_paragraphs(clean_root) if clean_root is not None else None
-    id_counter = [_next_revision_id(redline_root)]
+    id_counter = [_next_global_id(redline_root, existing_comments_root)]
 
-    # Restrict alignment to non-empty body paragraphs (skip empty spacer lines)
     nonempty_indices: list[int] = []
     nonempty_texts: list[str] = []
     for idx, (p, loc) in enumerate(redline_editable):
-        if loc != "body":
+        if not include_tables and loc != "body":
             continue
         t = extract_paragraph_text(p, mode="current").strip()
         if t:
@@ -742,7 +1039,7 @@ def generate_redline_from_text(
             nonempty_texts.append(t)
 
     if not nonempty_indices:
-        raise TrackChangesError("Original .docx has no non-empty body paragraphs to align.")
+        raise TrackChangesError("Original .docx has no non-empty paragraphs to align.")
 
     ops = align_nonempty_paragraphs(nonempty_texts, rev_paras)
 
@@ -751,13 +1048,10 @@ def generate_redline_from_text(
     inserted = 0
     skipped: list[dict] = []
 
-    # Track insertions right after anchor paragraph
     last_anchor_idx = nonempty_indices[0]
     pending_inserts_after: dict[int, list[str]] = {}
     pending_inserts_before_first: list[str] = []
-
     expected_by_edit_idx: dict[int, str | None] = {}
-
     deleted_clean_indices: list[int] = []
 
     for kind, oi, rj in ops:
@@ -771,7 +1065,13 @@ def generate_redline_from_text(
                 skipped.append({"paragraph_index": eidx, "location": loc, "reasons": reasons})
                 continue
             d_ops, i_ops = _apply_paragraph_redline(
-                p, rev_paras[rj], author=author, iso_date=stamp, id_counter=id_counter, clean_mode=False
+                p,
+                rev_paras[rj],
+                author=author,
+                iso_date=stamp,
+                id_counter=id_counter,
+                clean_mode=False,
+                semantic_cleanup=semantic_cleanup,
             )
             if clean_editable is not None:
                 _apply_paragraph_redline(
@@ -781,6 +1081,7 @@ def generate_redline_from_text(
                     iso_date=stamp,
                     id_counter=[0],
                     clean_mode=True,
+                    semantic_cleanup=False,
                 )
             expected_by_edit_idx[eidx] = rev_paras[rj]
             if d_ops or i_ops:
@@ -806,7 +1107,6 @@ def generate_redline_from_text(
                 pending_inserts_after.setdefault(last_anchor_idx, []).append(rev_paras[rj])
             inserted += 1
 
-    # Materialize inserted paragraphs in redline & clean trees BEFORE removing deleted clean paragraphs
     def insert_paragraphs(root_editable: list[tuple[etree._Element, str]], clean_mode: bool) -> None:
         if pending_inserts_before_first:
             first_p = root_editable[nonempty_indices[0]][0]
@@ -837,13 +1137,33 @@ def generate_redline_from_text(
                 clean_editable[eidx][0], author=author, iso_date=stamp, id_counter=[0], clean_mode=True
             )
 
+    added_cids: list[str] = []
+    for nitem in notes or []:
+        idx = nitem["paragraph_index"]
+        if not isinstance(idx, int) or idx < 0 or idx >= len(redline_editable):
+            raise TrackChangesError(f"Invalid note paragraph_index: {idx} (total editable: {len(redline_editable)})")
+        p, _ = redline_editable[idx]
+        cid = _attach_comment_to_paragraph(
+            p,
+            comments_root,
+            note=nitem,
+            author=comment_author,
+            iso_date=stamp,
+            id_counter=id_counter,
+        )
+        added_cids.append(cid)
+
     redline_bytes = etree.tostring(redline_root, xml_declaration=True, encoding="UTF-8", standalone=True)
-    _write_modified_docx(original_docx, output_docx, redline_bytes)
+    comments_bytes = (
+        etree.tostring(comments_root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        if added_cids
+        else None
+    )
+    _write_modified_docx(original_docx, output_docx, redline_bytes, comments_xml=comments_bytes)
     if clean_output_docx and clean_root is not None:
         clean_bytes = etree.tostring(clean_root, xml_declaration=True, encoding="UTF-8", standalone=True)
         _write_modified_docx(original_docx, clean_output_docx, clean_bytes)
 
-    # Independently build expected accepted paragraphs from original + operations
     expected_accepted = _compute_expected_accepted_for_alignment(
         original_docx,
         expected_by_edit_idx,
@@ -851,7 +1171,13 @@ def generate_redline_from_text(
         pending_inserts_after,
         nonempty_indices[0],
     )
-    verification = verify_redline_docx(original_docx, output_docx, expected_accepted, clean_output_docx)
+    verification = verify_redline_docx(
+        original_docx,
+        output_docx,
+        expected_accepted,
+        clean_output_docx,
+        expected_comment_ids=added_cids,
+    )
     if verification["status"] != "ok":
         raise TrackChangesError(f"Redline verification failed: {verification}")
 
@@ -860,6 +1186,7 @@ def generate_redline_from_text(
         "modified_paragraphs": modified,
         "deleted_paragraphs": deleted,
         "inserted_paragraphs": inserted,
+        "comments_added": len(added_cids),
         "skipped_paragraphs": skipped,
         "verification": verification,
     }
@@ -900,12 +1227,13 @@ def dump_paragraphs_json(original_docx: Path, out_path: Path | None = None) -> l
     editable = iter_editable_paragraphs(root)
     records = []
     for idx, (p, loc) in enumerate(editable):
+        reasons = paragraph_unsafe_reasons(p)
         records.append(
             {
                 "paragraph_index": idx,
                 "location": loc,
-                "editable": not bool(paragraph_unsafe_reasons(p)),
-                "unsafe_reasons": paragraph_unsafe_reasons(p),
+                "editable": not bool(reasons),
+                "unsafe_reasons": reasons,
                 "text": extract_paragraph_text(p, mode="current"),
             }
         )
@@ -921,7 +1249,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
-        description="Emit native Microsoft Word Track Changes (.docx) for legal De-AI revisions."
+        description="Emit native Microsoft Word Track Changes & Comments (.docx) for legal De-AI revisions."
     )
     parser.add_argument("original", type=Path, help="Original .docx document (never overwritten).")
     parser.add_argument(
@@ -930,16 +1258,32 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         help="Revised .txt / .md / .docx file (omit when using --edits-json or --dump-paragraphs).",
     )
-    parser.add_argument("--edits-json", type=Path, help="Explicit paragraph edit map JSON.")
+    parser.add_argument("--edits-json", type=Path, help="Explicit paragraph edit map JSON (may include inline 'note').")
+    parser.add_argument("--notes-json", type=Path, help="Optional JSON list of substantive-change Word comments.")
     parser.add_argument("--dump-paragraphs", type=Path, help="Dump editable paragraph index JSON and exit.")
     parser.add_argument("-o", "--output", type=Path, help="Output redline .docx path.")
     parser.add_argument("--clean-output", type=Path, help="Optional clean .docx path with revisions accepted.")
     parser.add_argument("--author", default="Legal-DeAI", help="Revision author name (default: Legal-DeAI).")
+    parser.add_argument(
+        "--comment-author",
+        default="Legal-DeAI-Review",
+        help="Comment author name (default: Legal-DeAI-Review).",
+    )
     parser.add_argument("--date", dest="iso_date", help="ISO-8601 UTC timestamp (default: current UTC time).")
     parser.add_argument(
         "--strip-sections",
         action="store_true",
         help="Extract Part 1 (修改后的完整文书) from revised input if it includes the 3-part template.",
+    )
+    parser.add_argument(
+        "--include-tables",
+        action="store_true",
+        help="In text-alignment mode, also align non-empty table cell paragraphs.",
+    )
+    parser.add_argument(
+        "--raw-diff",
+        action="store_true",
+        help="Disable semantic Chinese bridge-merging cleanup and emit raw char-level diffs.",
     )
     parser.add_argument("--verify-json", type=Path, help="Optional path to write verification report JSON.")
     args = parser.parse_args(argv)
@@ -952,6 +1296,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.output:
         parser.error("--output is required unless --dump-paragraphs is specified")
 
+    notes = json.loads(args.notes_json.read_text(encoding="utf-8-sig")) if args.notes_json else None
+
     try:
         if args.edits_json:
             edits = json.loads(args.edits_json.read_text(encoding="utf-8-sig"))
@@ -960,8 +1306,11 @@ def main(argv: list[str] | None = None) -> int:
                 edits,
                 args.output,
                 clean_output_docx=args.clean_output,
+                notes=notes,
                 author=args.author,
+                comment_author=args.comment_author,
                 iso_date=args.iso_date,
+                semantic_cleanup=not args.raw_diff,
             )
         elif args.revised:
             report = generate_redline_from_text(
@@ -969,9 +1318,13 @@ def main(argv: list[str] | None = None) -> int:
                 args.revised,
                 args.output,
                 clean_output_docx=args.clean_output,
+                notes=notes,
                 author=args.author,
+                comment_author=args.comment_author,
                 iso_date=args.iso_date,
                 strip_sections=args.strip_sections,
+                include_tables=args.include_tables,
+                semantic_cleanup=not args.raw_diff,
             )
         else:
             parser.error("Provide either a revised file path or --edits-json")

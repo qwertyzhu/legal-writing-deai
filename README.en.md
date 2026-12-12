@@ -28,11 +28,12 @@ python scripts/run_demo.py --clean
 
 ## Components
 
-- [`skills/legal-writing-deai/SKILL.md`](skills/legal-writing-deai/SKILL.md): Core skill workflow, 3 revision intensities (`Light` / `Standard` / `Tight`), 4-step procedure, 7-column substantive-change review table, and 3 non-negotiable guardrails.
-- [`references/genres.md`](skills/legal-writing-deai/references/genres.md): Routing rules across 12 PRC practice genres (civil/commercial, IP, criminal defense/procedure/complaint, administrative, enforcement/arbitration, demand letters, corporate advisory, general legal text).
-- [`references/patterns.md`](skills/legal-writing-deai/references/patterns.md): Lexical & formatting AI-isms denylist vs. protected procedural phrases allowlist.
-- [`scripts/verify_deai.py`](skills/legal-writing-deai/scripts/verify_deai.py): Stdlib-only verification gate checking placeholders, case numbers, statutory citations, evidence IDs, dates/amounts/ratios, verbatim quotes, lazy omissions, negation/modality shifts, procedural phrases, AI residue, and shrinkage.
-- [`scripts/docx_track_changes.py`](skills/legal-writing-deai/scripts/docx_track_changes.py): Native OOXML `<w:del>` / `<w:ins>` redline writer with bidirectional verification (`reject_all == original` and `accept_all == revised == clean`).
+- [`skills/legal-writing-deai/SKILL.md`](skills/legal-writing-deai/SKILL.md): Core skill workflow, 3 revision intensities (`Light` / `Standard` / `Tight`), 4-step procedure, legal logic-slip guardrails, 7-column substantive-change review table, and 3 non-negotiable guardrails.
+- [`references/genres.md`](skills/legal-writing-deai/references/genres.md) & [`references/genres.json`](skills/legal-writing-deai/references/genres.json): Single-source routing rules across 12 PRC practice genres.
+- [`references/patterns.md`](skills/legal-writing-deai/references/patterns.md) & [`references/examples.md`](skills/legal-writing-deai/references/examples.md): Lexical, formatting & logic-slip denylist, protected procedural allowlist, and 8 fictional before/after examples.
+- [`scripts/verify_deai.py`](skills/legal-writing-deai/scripts/verify_deai.py): Stdlib-only pre-edit scanner (`--audit-only`) and post-edit verification gate checking placeholders, case numbers, statutory citations, book/contract titles `《...》`, evidence IDs, dates/amounts/ratios, Arabic/Chinese durations, legal modal verbs, statutory term abbreviations, verbatim quotes, lazy omissions, AI fingerprints & cleanup rate.
+- [`scripts/docx_track_changes.py`](skills/legal-writing-deai/scripts/docx_track_changes.py): Native OOXML `<w:del>` / `<w:ins>` redline + `word/comments.xml` review comment writer with Chinese semantic diff cleanup, merged-cell table support, and bidirectional verification.
+- [`scripts/export_prompts.py`](skills/legal-writing-deai/scripts/export_prompts.py) & [`prompts/standalone-web-prompt.md`](prompts/standalone-web-prompt.md): Single-source exporter for standalone web chat prompts and `cn-lawyer-ai-toolbox` `AI-02` registry snippets.
 
 ## License
 
