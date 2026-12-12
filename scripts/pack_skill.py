@@ -177,7 +177,7 @@ def iter_skill_files(skill_dir: Path, *, expected_version: str | None = None) ->
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
         raise PackError(f"{skill_dir.name} is missing SKILL.md")
-    raw_skill_md = skill_md.read_text(encoding="utf-8", newline="")
+    raw_skill_md = skill_md.read_bytes().decode("utf-8")
     top, meta, _ = parse_skill_document(raw_skill_md)
 
     extra_keys = set(top) - ALLOWED_AGENT_SKILL_TOP_KEYS

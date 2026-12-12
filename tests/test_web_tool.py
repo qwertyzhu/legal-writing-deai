@@ -39,7 +39,7 @@ def _run_web_js(js_body: str, payload: dict | None = None) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
-    script = _extract_inline_script(DOCS_HTML.read_text(encoding="utf-8", newline=""))
+    script = _extract_inline_script(DOCS_HTML.read_bytes().decode("utf-8"))
     harness = r"""
 const vm = require('vm');
 const fs = require('fs');
@@ -173,7 +173,7 @@ Promise.resolve(result).then((out) => {
 
 def test_web_script_has_zero_regex_lookbehinds_for_safari_compat():
     """Safari / iOS 15-16.3 fails to parse the entire <script> if any lookbehind appears."""
-    script = _extract_inline_script(DOCS_HTML.read_text(encoding="utf-8", newline=""))
+    script = _extract_inline_script(DOCS_HTML.read_bytes().decode("utf-8"))
     assert "(?<!" not in script, "Found negative lookbehind (?<! in standalone HTML script"
     assert "(?<=" not in script, "Found positive lookbehind (?<= in standalone HTML script"
 

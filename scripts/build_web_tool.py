@@ -91,7 +91,7 @@ def main() -> int:
     expected = render_standalone_html()
     if args.check:
         for path in (DOCS_HTML, ASSET_HTML):
-            if not path.is_file() or path.read_text(encoding="utf-8", newline="") != expected:
+            if not path.is_file() or path.read_bytes().decode("utf-8") != expected:
                 print(f"OUT OF SYNC (or non-LF line endings): {path}", file=sys.stderr)
                 return 1
         print("Standalone HTML outputs are in sync.")

@@ -139,7 +139,7 @@ def test_export_prompts_single_source_and_standalone_sync():
     assert "systemPrompt: `" in ts_code
 
     rendered_web = exp.render_web_prompt(genres)
-    committed_web = (ROOT / "prompts" / "standalone-web-prompt.md").read_text(encoding="utf-8", newline="")
+    committed_web = (ROOT / "prompts" / "standalone-web-prompt.md").read_bytes().decode("utf-8")
     assert rendered_web == committed_web, "prompts/standalone-web-prompt.md is out of sync or has CRLF"
 
 
@@ -147,8 +147,8 @@ def test_standalone_html_in_sync_lf_only_and_zero_external_cdn():
     builder = _load_module("build_web_tool", BUILD_WEB_SCRIPT)
     expected = builder.render_standalone_html()
     assert "\r\n" not in expected
-    docs_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8", newline="")
-    asset_html = (SKILL_DIR / "assets" / "legal-writing-deai.html").read_text(encoding="utf-8", newline="")
+    docs_html = (ROOT / "docs" / "index.html").read_bytes().decode("utf-8")
+    asset_html = (SKILL_DIR / "assets" / "legal-writing-deai.html").read_bytes().decode("utf-8")
     assert docs_html == expected, "docs/index.html is out of sync or has non-LF line endings"
     assert asset_html == expected, "assets/legal-writing-deai.html is out of sync or has non-LF line endings"
     assert not re.search(r"<script[^>]+src=", expected, re.I)
