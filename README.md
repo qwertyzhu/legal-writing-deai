@@ -2,6 +2,8 @@
 
 # legal-writing-deai
 
+[![CI](https://github.com/qwertyzhu/legal-writing-deai/actions/workflows/ci.yml/badge.svg)](https://github.com/qwertyzhu/legal-writing-deai/actions/workflows/ci.yml)
+[![最新版本](https://img.shields.io/github/v/release/qwertyzhu/legal-writing-deai)](https://github.com/qwertyzhu/legal-writing-deai/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache_2.0-1B3A5C)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
 

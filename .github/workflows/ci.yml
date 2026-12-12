@@ -22,11 +22,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Smoke-test zero-dependency verify_deai.py
-        run: |
-          python skills/legal-writing-deai/scripts/verify_deai.py \
-            examples/civil-brief-ai-draft.md \
-            examples/civil-brief-revised.md \
-            --strip-sections
+        run: python skills/legal-writing-deai/scripts/verify_deai.py examples/civil-brief-ai-draft.md examples/civil-brief-revised.md --strip-sections
       - name: Install optional DOCX & test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Run pytest (verification, Word Track Changes, privacy guard)

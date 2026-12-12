@@ -916,6 +916,10 @@ def dump_paragraphs_json(original_docx: Path, out_path: Path | None = None) -> l
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="Emit native Microsoft Word Track Changes (.docx) for legal De-AI revisions."
     )
