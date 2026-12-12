@@ -193,9 +193,10 @@ def test_pack_skill_reproducible_skillhub_frontmatter_and_evals_parent_path(tmp_
     assert skillhub_zip.stat().st_size < 10 * 1024 * 1024
     assert b"\r\n" not in (out1 / "SHA256SUMS.txt").read_bytes()
 
-    # Standard .skill preserves pure Agent Skills SKILL.md
+    # Standard .skill preserves pure Agent Skills SKILL.md and uses ZIP_STORED for cross-OS reproducibility
     with zipfile.ZipFile(skill_zip, "r") as zf:
         names = set(zf.namelist())
+        assert all(info.compress_type == zipfile.ZIP_STORED for info in zf.infolist())
         skill_md_in_dot_skill = zf.read("legal-writing-deai/SKILL.md").decode("utf-8")
     assert "legal-writing-deai/SKILL.md" in names
     assert "legal-writing-deai/assets/legal-writing-deai.html" in names
@@ -205,9 +206,10 @@ def test_pack_skill_reproducible_skillhub_frontmatter_and_evals_parent_path(tmp_
     top_std, _, _ = mod.parse_skill_document(skill_md_in_dot_skill)
     assert set(top_std).issubset(ALLOWED_AGENT_SKILL_TOP_KEYS)
 
-    # SkillHub ZIP synthesizes single-line top-level frontmatter required by SkillHub CLI
+    # SkillHub ZIP synthesizes single-line top-level frontmatter required by SkillHub CLI and uses ZIP_STORED
     with zipfile.ZipFile(skillhub_zip, "r") as zf:
         sh_names = set(zf.namelist())
+        assert all(info.compress_type == zipfile.ZIP_STORED for info in zf.infolist())
         sh_md = zf.read("SKILL.md").decode("utf-8")
     assert "SKILL.md" in sh_names
     assert "assets/legal-writing-deai.html" in sh_names

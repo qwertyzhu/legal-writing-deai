@@ -130,9 +130,10 @@ def test_appends_comments_without_clobbering_existing_comments(tmp_path: Path):
     assert "新增批注二" in full_c_text
 
 
-def test_semantic_diff_cleanup_reduces_fragmented_redlines(tmp_path: Path):
-    orig_line = "在当前的商业背景下，被告的违约行为给原告的正常业务带来了极其恶劣的影响。"
-    rev_line = "被告违约行为导致原告业务受损。"
+def test_semantic_diff_cleanup_reduces_fragmented_redlines_and_protects_legal_words(tmp_path: Path):
+    # Filler / single-char accidental bridge ("成", "的") collapses cleanly
+    orig_line = "被告的行为构成了对原告合法权益的严重侵害。"
+    rev_line = "被告行为造成原告权益受损。"
     src = _make_sample_docx(tmp_path / "frag.docx", [orig_line])
 
     raw_out = tmp_path / "raw.docx"
@@ -148,6 +149,18 @@ def test_semantic_diff_cleanup_reduces_fragmented_redlines(tmp_path: Path):
     raw_ops = rep_raw["verification"]["ins_elements"] + rep_raw["verification"]["del_elements"]
     sem_ops = rep_sem["verification"]["ins_elements"] + rep_sem["verification"]["del_elements"]
     assert sem_ops < raw_ops
+
+    # R7: 2-char legal content words like "自认" must NOT be swallowed into del+ins
+    src_r7 = _make_sample_docx(tmp_path / "r7.docx", ["原告自认属实"])
+    out_r7 = tmp_path / "r7_out.docx"
+    rep_r7 = tc.generate_redline_from_edits(
+        src_r7, [{"paragraph_index": 0, "revised_text": "对方自认无效"}], out_r7, semantic_cleanup=True
+    )
+    assert rep_r7["verification"]["status"] == "ok"
+    with zipfile.ZipFile(out_r7, "r") as zf:
+        root_r7 = etree.fromstring(zf.read("word/document.xml"))
+    plain_runs = ["".join(r.itertext()) for r in root_r7.findall(f".//{W}body/{W}p/{W}r")]
+    assert "自认" in "".join(plain_runs)
 
 
 def test_merged_cell_elements_table_redline_preserves_gridspan(tmp_path: Path):
@@ -408,16 +421,30 @@ def test_inserted_paragraph_strips_sectpr_and_orders_ppr(tmp_path: Path):
     assert paras[1].find(f"{W}pPr/{W}sectPr") is None
     assert paras[0].find(f"{W}pPr/{W}sectPr") is not None
 
-    # Deleting paragraph 0 (which has w:sectPr) must place w:rPr BEFORE w:sectPr
+    # R5: Deleting paragraph 0 (which carries w:sectPr) must be REJECTED to preserve sections
     del_out = tmp_path / "sect_del.docx"
-    rep_del = tc.generate_redline_from_edits(
-        src, [{"paragraph_index": 0, "revised_text": None}], del_out
+    with pytest.raises(tc.TrackChangesError, match="sectPr"):
+        tc.generate_redline_from_edits(
+            src, [{"paragraph_index": 0, "revised_text": None}], del_out
+        )
+    assert not del_out.exists()
+
+    # Clearing its text (revised_text="") succeeds and preserves the section break
+    clear_out = tmp_path / "sect_clear.docx"
+    rep_clear = tc.generate_redline_from_edits(
+        src, [{"paragraph_index": 0, "revised_text": ""}], clear_out
     )
-    assert rep_del["verification"]["status"] == "ok"
-    with zipfile.ZipFile(del_out, "r") as zf:
-        del_root = etree.fromstring(zf.read("word/document.xml"))
-    ppr0 = del_root.find(f".//{W}body/{W}p/{W}pPr")
-    tags = [c.tag for c in ppr0]
+    assert rep_clear["verification"]["status"] == "ok"
+    with zipfile.ZipFile(clear_out, "r") as zf:
+        clear_root = etree.fromstring(zf.read("word/document.xml"))
+    assert clear_root.find(f".//{W}body/{W}p/{W}pPr/{W}sectPr") is not None
+
+    # _ensure_ppr_rpr_ordered places w:rPr BEFORE w:sectPr / w:pPrChange
+    ppr_sample = etree.fromstring(
+        f'<w:pPr xmlns:w="{W_URI}"><w:jc w:val="left"/><w:sectPr/></w:pPr>'
+    )
+    tc._ensure_ppr_rpr_ordered(ppr_sample)
+    tags = [c.tag for c in ppr_sample]
     assert tags.index(f"{W}rPr") < tags.index(f"{W}sectPr")
 
 
@@ -501,3 +528,283 @@ def test_long_paragraph_middle_edit_trimmed_before_diff_budget():
     # Must keep prefix & suffix equal rather than whole-paragraph replace
     assert ops[0][0] == "equal" and ops[0][2] - ops[0][1] >= 900
     assert ops[-1][0] == "equal" and ops[-1][2] - ops[-1][1] >= 900
+
+
+def test_r1_bookmark_in_table_cell_still_blocks_empty_cell_deletion(tmp_path: Path):
+    src = tmp_path / "bm_cell.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_URI}"><w:body>'
+        "<w:p><w:r><w:t>标题</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:tcPr/>"
+        '<w:bookmarkStart w:id="0" w:name="bm1"/>'
+        "<w:p><w:r><w:t>唯一表格段</w:t></w:r></w:p>"
+        '<w:bookmarkEnd w:id="0"/>'
+        "</w:tc></w:tr></w:tbl>"
+        "</w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    # JSON mode must reject deleting the cell's sole paragraph even with bookmarks present
+    out_json = tmp_path / "bm_out.docx"
+    with pytest.raises(tc.TrackChangesError, match="table cell"):
+        tc.generate_redline_from_edits(src, [{"paragraph_index": 1, "revised_text": None}], out_json)
+    assert not out_json.exists()
+
+    # Text alignment mode with --include-tables must also reject
+    rev_md = tmp_path / "bm_rev.md"
+    rev_md.write_text("标题", encoding="utf-8")
+    out_txt = tmp_path / "bm_txt.docx"
+    with pytest.raises(tc.TrackChangesError, match="table cell"):
+        tc.generate_redline_from_text(src, rev_md, out_txt, include_tables=True)
+    assert not out_txt.exists()
+
+
+def test_r2_identical_docx_with_table_zero_insertions_both_scopes(tmp_path: Path):
+    src = _make_sample_docx(tmp_path / "orig_tbl.docx", ["第一段正文。", "第二段正文。"], with_table=True)
+    copy_rev = tmp_path / "rev_tbl.docx"
+    copy_rev.write_bytes(src.read_bytes())
+
+    out_default = tmp_path / "out_default.docx"
+    rep_def = tc.generate_redline_from_text(src, copy_rev, out_default, include_tables=False)
+    assert rep_def["verification"]["status"] == "ok"
+    assert rep_def["inserted_paragraphs"] == 0
+    assert rep_def["modified_paragraphs"] == 0
+    assert rep_def["deleted_paragraphs"] == 0
+
+    out_inc = tmp_path / "out_inc.docx"
+    rep_inc = tc.generate_redline_from_text(src, copy_rev, out_inc, include_tables=True)
+    assert rep_inc["verification"]["status"] == "ok"
+    assert rep_inc["inserted_paragraphs"] == 0
+    assert rep_inc["modified_paragraphs"] == 0
+
+
+def test_r3_r4_opc_case_collision_and_rels_override_only_content_types(tmp_path: Path):
+    # R3: existing non-comments word/COMMENTS.XML -> allocates word/comments-2.xml without OPC collision
+    # R4: [Content_Types].xml has ONLY Override for /_rels/.rels (no Default for .rels)
+    src = tmp_path / "opc_edge.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_URI}"><w:body><w:p><w:r><w:t>测试正文。</w:t></w:r></w:p></w:body></w:document>'
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/_rels/.rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/COMMENTS.XML", b"<custom/>")
+
+    out = tmp_path / "opc_out.docx"
+    rep = tc.generate_redline_from_edits(
+        src, [{"paragraph_index": 0, "revised_text": "测试正文已改。", "note": "安全批注"}], out
+    )
+    assert rep["verification"]["status"] == "ok"
+    assert rep["verification"]["comments_part"] == "word/comments-2.xml"
+    with zipfile.ZipFile(out, "r") as zf:
+        low_names = [n.lower() for n in zf.namelist()]
+        assert len(low_names) == len(set(low_names))
+        assert "word/comments-2.xml" in low_names
+        ct_root = etree.fromstring(zf.read("[Content_Types].xml"))
+        assert tc._effective_content_type(ct_root, "word/_rels/document.xml.rels") == tc.RELS_CONTENT_TYPE
+
+
+def test_r6_json_partial_status_and_cli_exit_code_3_and_allow_partial(tmp_path: Path):
+    # Paragraph containing a hyperlink is unsafe; explicitly requesting an edit must report partial + exit 3
+    src = tmp_path / "link.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_URI}"><w:body>'
+        '<w:p><w:hyperlink><w:r><w:t>点击链接原文</w:t></w:r></w:hyperlink></w:p>'
+        "</w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    edits_file = tmp_path / "edits.json"
+    edits_file.write_text('[{"paragraph_index": 0, "revised_text": "试图改动超链接"}]', encoding="utf-8")
+    out1 = tmp_path / "out1.docx"
+    vjson = tmp_path / "v.json"
+    rc_default = tc.main([str(src), "--edits-json", str(edits_file), "-o", str(out1), "--verify-json", str(vjson)])
+    assert rc_default == 3
+    import json
+
+    rep = json.loads(vjson.read_text(encoding="utf-8"))
+    assert rep["verification"]["status"] == "partial"
+    assert rep["skipped_paragraphs"][0]["paragraph_index"] == 0
+
+    out2 = tmp_path / "out2.docx"
+    rc_allow = tc.main([str(src), "--edits-json", str(edits_file), "-o", str(out2), "--allow-partial"])
+    assert rc_allow == 0
+
+
+def test_r8_inserted_paragraph_strips_pprchange_and_rprchange(tmp_path: Path):
+    src = tmp_path / "hist.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_URI}"><w:body>'
+        '<w:p><w:pPr><w:jc w:val="left"/>'
+        '<w:pPrChange w:id="19" w:author="Original Author" w:date="2026-01-01T00:00:00Z"><w:pPr/></w:pPrChange>'
+        "</w:pPr><w:r><w:rPr><w:b/>"
+        '<w:rPrChange w:id="20" w:author="Original Author" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange>'
+        "</w:rPr><w:t>锚点段。</w:t></w:r></w:p>"
+        "</w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    rev_md = tmp_path / "hist_rev.md"
+    rev_md.write_text("锚点段。\n\n新插入段落。", encoding="utf-8")
+    out = tmp_path / "hist_out.docx"
+    clean = tmp_path / "hist_clean.docx"
+    rep = tc.generate_redline_from_text(src, rev_md, out, clean_output_docx=clean)
+    assert rep["verification"]["status"] == "ok"
+    for target in (out, clean):
+        with zipfile.ZipFile(target, "r") as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        ppr_changes = root.findall(f".//{W}pPrChange")
+        rpr_changes = root.findall(f".//{W}rPrChange")
+        assert len(ppr_changes) == 1
+        assert len(rpr_changes) == 1
+
+
+def test_r9_long_identical_and_single_edit_doc_fast_anchored(tmp_path: Path):
+    paras = [f"第{i:03d}段：原告于2026年1月{(i % 28) + 1:02d}日向被告交付编号{i:04d}号产品并留存签收单据。" for i in range(1, 202)]
+    src = _make_sample_docx(tmp_path / "long201.docx", paras)
+    rev_same = tmp_path / "same.md"
+    rev_same.write_text("\n\n".join(paras), encoding="utf-8")
+    out_same = tmp_path / "out_same.docx"
+    rep_same = tc.generate_redline_from_text(src, rev_same, out_same)
+    assert rep_same["verification"]["status"] == "ok"
+    assert rep_same["modified_paragraphs"] == 0
+
+    paras_mod = list(paras)
+    paras_mod[100] = paras_mod[100].replace("留存签收单据", "完成签收确认")
+    rev_mod = tmp_path / "mod.md"
+    rev_mod.write_text("\n\n".join(paras_mod), encoding="utf-8")
+    out_mod = tmp_path / "out_mod.docx"
+    rep_mod = tc.generate_redline_from_text(src, rev_mod, out_mod)
+    assert rep_mod["verification"]["status"] == "ok"
+    assert rep_mod["modified_paragraphs"] == 1
+
+
+def test_new_p1_1_2_3_encrypted_media_rollback_and_dup_zip(tmp_path: Path, monkeypatch):
+    # NEW-P1-1: encrypted pass-through media member exits cleanly with code 2 (no traceback)
+    src = _make_sample_docx(tmp_path / "enc_base.docx", ["测试原稿。"])
+    enc_docx = tmp_path / "enc.docx"
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(enc_docx, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/media/asset.bin", b"secret-bytes")
+    # Flip general-purpose bit 0 (encrypted flag) on local & central header for word/media/asset.bin
+    raw = bytearray(enc_docx.read_bytes())
+    target_name = b"word/media/asset.bin"
+    lh_pos = raw.find(target_name) - 30
+    assert lh_pos >= 0 and raw[lh_pos : lh_pos + 4] == b"PK\x03\x04"
+    raw[lh_pos + 6] |= 0x01
+    cd_pos = raw.rfind(target_name) - 46
+    assert cd_pos >= 0 and raw[cd_pos : cd_pos + 4] == b"PK\x01\x02"
+    raw[cd_pos + 8] |= 0x01
+    enc_docx.write_bytes(bytes(raw))
+
+    edits_json = tmp_path / "e.json"
+    edits_json.write_text('[{"paragraph_index": 0, "revised_text": "改稿。"}]', encoding="utf-8")
+    out_enc = tmp_path / "enc_out.docx"
+    assert tc.main([str(enc_docx), "--edits-json", str(edits_json), "-o", str(out_enc)]) == 2
+    assert not out_enc.exists()
+
+    # NEW-P1-2: dual-output publish rolls back first replace if second replace fails
+    dst_red = tmp_path / "existing_red.docx"
+    dst_cln = tmp_path / "existing_cln.docx"
+    dst_red.write_bytes(b"OLD_REDLINE_SENTINEL")
+    dst_cln.write_bytes(b"OLD_CLEAN_SENTINEL")
+    real_replace = tc.os.replace
+    calls = {"n": 0}
+
+    def fail_on_second(a, b):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("Simulated disk full on second replace")
+        return real_replace(a, b)
+
+    monkeypatch.setattr(tc.os, "replace", fail_on_second)
+    with pytest.raises(OSError, match="Simulated disk full"):
+        tc.generate_redline_from_edits(
+            src,
+            [{"paragraph_index": 0, "revised_text": "新改稿。"}],
+            dst_red,
+            clean_output_docx=dst_cln,
+        )
+    assert dst_red.read_bytes() == b"OLD_REDLINE_SENTINEL"
+    assert dst_cln.read_bytes() == b"OLD_CLEAN_SENTINEL"
+    assert not list(tmp_path.glob("*.tmp"))
+
+    # NEW-P1-3: duplicate ZIP entry name rejected cleanly
+    dup_docx = tmp_path / "dup.docx"
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dup_docx, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/document.xml", zin.read("word/document.xml"))
+    with pytest.raises(tc.TrackChangesError, match="duplicate"):
+        tc.dump_paragraphs_json(dup_docx)

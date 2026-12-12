@@ -330,3 +330,27 @@ def test_json_output_collision_guard(tmp_path: Path):
     rc2 = vmod.main([str(orig), str(rev), "--json", str(rev)])
     assert rc2 == 3
     assert rev.read_text(encoding="utf-8") == "原告主张违约。"
+
+
+def test_uppercase_rmb_single_yuan_and_jiao_fen_and_duplicate_zip_rejection(tmp_path: Path):
+    # N-P1-2: single-digit yuan & jiao/fen changes must FAIL
+    rep1 = vmod.verify_texts("违约金为壹元。", "违约金为贰元。")
+    assert rep1["status"] == "FAIL"
+    assert "monetary_amounts" in _cats(rep1, "FAIL")
+
+    rep2 = vmod.verify_texts("货款人民币壹佰元伍角。", "货款人民币壹佰元陆角。")
+    assert rep2["status"] == "FAIL"
+    assert "monetary_amounts" in _cats(rep2, "FAIL")
+
+    # Non-uppercase 50万元 must not falsely trigger uppercase_amounts
+    rep_plain = vmod.verify_texts("支付50万元。", "支付50万元。")
+    assert rep_plain["status"] == "PASS"
+
+    # NEW-P1-3: duplicate ZIP entry name rejected cleanly
+    dup = tmp_path / "dup.docx"
+    xml1 = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST</w:t></w:r></w:p></w:body></w:document>'
+    xml2 = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>LAST</w:t></w:r></w:p></w:body></w:document>'
+    with zipfile.ZipFile(dup, "w") as zf:
+        zf.writestr("word/document.xml", xml1.encode("utf-8"))
+        zf.writestr("word/document.xml", xml2.encode("utf-8"))
+    assert vmod.main(["--audit-only", str(dup)]) == 3

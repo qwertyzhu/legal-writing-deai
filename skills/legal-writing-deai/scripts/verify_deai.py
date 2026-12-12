@@ -50,8 +50,17 @@ _FW_TRANS = str.maketrans(
 )
 
 
+RE_SHARED_WS = re.compile(r"[ \t\n\r\f\v\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+")
+
+
 def normalize_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        text.replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\u0085", "\n")
+        .replace("\u2028", "\n")
+        .replace("\u2029", "\n")
+    )
 
 
 def normalize_fw_alnum(text: str) -> str:
@@ -60,7 +69,7 @@ def normalize_fw_alnum(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Entity & legal element patterns (explicit non-ASCII-alnum boundaries for CJK parity)
+# Entity & legal element patterns (ASCII [0-9] & explicit whitespace for JS parity)
 # ---------------------------------------------------------------------------
 
 RE_PLACEHOLDER_BRACKET = re.compile(
@@ -69,16 +78,16 @@ RE_PLACEHOLDER_BRACKET = re.compile(
     r"身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|"
     r"关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)"
     r"[^\]\n]{0,24}"
-    r"|[A-Za-z0-9_\u4e00-\u9fff]{1,10}(?:[A-Z]|[甲乙丙丁戊己庚辛壬癸]|\d+)"
+    r"|[A-Za-z0-9_\u4e00-\u9fff]{1,10}(?:[A-Z]|[甲乙丙丁戊己庚辛壬癸]|[0-9]+)"
     r")\](?!\()"
 )
 RE_PLACEHOLDER_BRACE = re.compile(r"\{\{[^{}\n]{1,32}\}\}")
 
 RE_CASE_NO = re.compile(
-    r"[（(]\d{4}[）)][\u4e00-\u9fff]{1,8}\d{0,4}[\u4e00-\u9fff]{1,8}\d+号"
+    r"[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,8}[0-9]{0,4}[\u4e00-\u9fff]{1,8}[0-9]+号"
 )
 RE_JUDICIAL_DOC_NO = re.compile(
-    r"[\u4e00-\u9fff]{1,8}[〔\[（(]\d{4}[〕\]）)]\d+号"
+    r"[\u4e00-\u9fff]{1,8}[〔\[（(][0-9]{4}[〕\]）)][0-9]+号"
 )
 RE_STATUTE_ARTICLE = re.compile(
     r"第[零一二三四五六七八九十百千两0-9]+条"
@@ -92,37 +101,39 @@ RE_EVIDENCE_ID = re.compile(
     r"[一二三四五六七八九十0-9]+(?:[-—.、][0-9]+)?"
 )
 RE_VOLUME_PAGE = re.compile(
-    r"(?:侦查|诉讼|补充侦查|证据)?卷[一二三四五六七八九十0-9]+第\d+(?:[-—至]\d+)?页"
+    r"(?:侦查|诉讼|补充侦查|证据)?卷[一二三四五六七八九十0-9]+第[0-9]+(?:[-—至][0-9]+)?页"
 )
 RE_NOTARY_NO = re.compile(
-    r"[（(]\d{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第\d+号"
+    r"[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第[0-9]+号"
 )
 RE_HASH = re.compile(r"(?<![A-Za-z0-9])[a-fA-F0-9]{32,64}(?![A-Za-z0-9])")
 
-RE_DATE_CN = re.compile(r"\d{4}年\d{1,2}月(?:\d{1,2}日)?")
+RE_DATE_CN = re.compile(r"[0-9]{4}年[0-9]{1,2}月(?:[0-9]{1,2}日)?")
 RE_DATE_CN_WORDS = re.compile(
     r"[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?"
 )
-RE_DATE_ISO = re.compile(r"(?<![A-Za-z0-9])\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?![A-Za-z0-9])")
+RE_DATE_ISO = re.compile(r"(?<![A-Za-z0-9])[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}(?![A-Za-z0-9])")
 
 RE_MONEY_NUM = re.compile(
-    r"(?:(?:人民币|美元|港币|欧元|￥|¥)\s*)?"
-    r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"\s*(?:万元|亿元|元|万(?![分之]))"
+    r"(?:(?:人民币|美元|港币|欧元|￥|¥)[ \t\u00A0\u3000]*)?"
+    r"(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)"
+    r"[ \t\u00A0\u3000]*(?:万元|亿元|元|万(?![分之]))"
 )
-# Matches 人民币壹佰元整, 壹佰元整, 伍拾万元整 (>=2 uppercase numeral chars + currency/整 unit)
+# Matches 壹元, 贰元, 人民币壹佰元整, 人民币壹佰元伍角, 人民币壹佰元零伍分, 伍角, etc.
 RE_MONEY_UPPER = re.compile(
-    r"(?:人民币)?[壹贰叁肆伍陆柒捌玖拾佰仟万亿零]{2,}[元圆角分整正]+"
+    r"(?:人民币)?[壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+"
+    r"(?:[元圆](?:零?[壹贰叁肆伍陆柒捌玖]角|零角)?(?:零?[壹贰叁肆伍陆柒捌玖]分)?|"
+    r"角(?:零?[壹贰叁肆伍陆柒捌玖]分)?|分)[整正]?"
 )
 RE_RATIO = re.compile(
-    r"(?:\d+(?:\.\d+)?%|(?:万分之|千分之|百分之)[零一二三四五六七八九十百千万点0-9.]+|"
-    r"LPR\s*(?:的)?\s*\d+(?:\.\d+)?倍)"
+    r"(?:[0-9]+(?:\.[0-9]+)?%|(?:万分之|千分之|百分之)[零一二三四五六七八九十百千万点0-9.]+|"
+    r"LPR[ \t\u00A0\u3000]*(?:的)?[ \t\u00A0\u3000]*[0-9]+(?:\.[0-9]+)?倍)"
 )
 RE_DURATION_NUM = re.compile(
-    r"(?<![0-9.])(\d+)\s*(个工作日|工作日|日|天|个月|周年|年)(?![0-9月日])"
+    r"(?<![0-9.])([0-9]+)[ \t\u00A0\u3000]*(个工作日|工作日|日|天|个月|周年|年)(?![0-9月日])"
 )
 RE_DURATION_CN = re.compile(
-    r"(?<![第零〇一二两三四五六七八九十百千])([一二两三四五六七八九十百]{1,4})\s*(个工作日|工作日|日|天|个月|周年|年)(?![零〇一二三四五六七八九十月日])"
+    r"(?<![第零〇一二两三四五六七八九十百千])([一二两三四五六七八九十百]{1,4})[ \t\u00A0\u3000]*(个工作日|工作日|日|天|个月|周年|年)(?![零〇一二三四五六七八九十月日])"
 )
 
 RE_DIRECT_QUOTE = re.compile(r"“([^”\n]{6,})”")
@@ -133,7 +144,7 @@ LAZY_OMISSION_PATTERNS = [
     ("此处省略", re.compile(r"此处(?:省略|略去|从略)")),
     ("以下略", re.compile(r"(?:以下|下文|后文)(?:省略|略|从略)")),
     ("详见原文", re.compile(r"详见(?:原文|初稿|前文原稿)")),
-    ("省略号截断", re.compile(r"……\s*(?:略|省略)")),
+    ("省略号截断", re.compile(r"……[ \t\u00A0\u3000]*(?:略|省略)")),
 ]
 
 AI_RESIDUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -162,7 +173,7 @@ AI_RESIDUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             r"显系|实属|理应得到[^，。；\n]{0,8}(?:严惩|支持)|彰显了)"
         ),
     ),
-    ("Markdown加粗清单腔", re.compile(r"(?m)^\s*[-*•]\s*\*\*[^*\n]{2,20}\*\*[：:]")),
+    ("Markdown加粗清单腔", re.compile(r"(?m)^[ \t\u00A0\u3000]*[-*•][ \t\u00A0\u3000]*\*\*[^*\n]{2,20}\*\*[：:]")),
     ("正文感叹号滥用", re.compile(r"[！!]")),
 ]
 
@@ -332,6 +343,14 @@ def extract_docx_text(path: Path) -> str:
                 raise DeaiInputError(
                     f"DOCX archive {path} has {len(infos)} entries, exceeding limit ({MAX_DOCX_ENTRIES})"
                 )
+            seen_lower: set[str] = set()
+            for info in infos:
+                norm_name = info.filename.lower()
+                if norm_name in seen_lower:
+                    raise DeaiInputError(
+                        f"DOCX archive {path} contains duplicate or OPC-colliding ZIP entry: {info.filename}"
+                    )
+                seen_lower.add(norm_name)
             xml_bytes = _read_zip_member_bounded(zf, "word/document.xml", MAX_DOCX_XML_BYTES)
     except DeaiInputError:
         raise
@@ -398,7 +417,7 @@ def extract_first_section(text: str) -> str:
 
 
 def cn_or_arabic_to_int(token: str) -> int | None:
-    if token.isdigit():
+    if re.fullmatch(r"[0-9]+", token):
         return int(token)
     total = 0
     current = 0
@@ -429,14 +448,14 @@ def normalize_statute_citation(raw: str) -> str:
 
 
 def normalize_money(raw: str) -> str:
-    cleaned = re.sub(r"\s+", "", raw)
+    cleaned = RE_SHARED_WS.sub("", raw)
     cleaned = cleaned.replace(",", "")
     for prefix in ("人民币", "￥", "¥"):
         if cleaned.startswith(prefix):
             cleaned = cleaned[len(prefix) :]
     if cleaned.endswith("万"):
         cleaned += "元"
-    m = re.match(r"^(\d+)(?:\.(\d+))?(万元|亿元|元)$", cleaned)
+    m = re.match(r"^([0-9]+)(?:\.([0-9]+))?(万元|亿元|元)$", cleaned)
     if m:
         int_part, frac, unit = m.groups()
         if frac is not None:
@@ -446,11 +465,11 @@ def normalize_money(raw: str) -> str:
 
 
 def normalize_date(raw: str) -> str:
-    m_cn = re.match(r"^(\d{4})年(\d{1,2})月(?:(\d{1,2})日)?$", raw)
+    m_cn = re.match(r"^([0-9]{4})年([0-9]{1,2})月(?:([0-9]{1,2})日)?$", raw)
     if m_cn:
         y, mo, d = m_cn.groups()
         return f"{int(y):04d}-{int(mo):02d}-{int(d):02d}" if d else f"{int(y):04d}-{int(mo):02d}"
-    m_iso = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", raw)
+    m_iso = re.match(r"^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})$", raw)
     if m_iso:
         y, mo, d = m_iso.groups()
         return f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
@@ -488,7 +507,7 @@ def extract_durations(text: str) -> dict[tuple[int, str], str]:
                 continue
             unit = unit_map.get(m.group(2), m.group(2))
             key = (val, unit)
-            result.setdefault(key, re.sub(r"\s+", "", m.group(0)))
+            result.setdefault(key, RE_SHARED_WS.sub("", m.group(0)))
     return result
 
 
@@ -513,7 +532,7 @@ def extract_substantive_quotes(text: str) -> list[tuple[str, str]]:
 
 
 def _compact_len(text: str) -> int:
-    return len(re.sub(r"\s+", "", text))
+    return len(RE_SHARED_WS.sub("", normalize_newlines(text)))
 
 
 def scan_ai_fingerprints(
@@ -526,7 +545,7 @@ def scan_ai_fingerprints(
     text = normalize_newlines(text)
     allowed = allow_terms or set()
     hits: list[dict] = []
-    lines = text.splitlines()
+    lines = text.split("\n")
 
     patterns = list(AI_RESIDUE_PATTERNS)
     if extra_ai_words:

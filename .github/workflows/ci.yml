@@ -49,4 +49,5 @@ jobs:
               expected, fname = line.split("  ", 1)
               actual = hashlib.sha256((Path("dist") / fname).read_bytes()).hexdigest().upper()
               assert actual == expected, f"Checksum mismatch for {fname}: {actual} != {expected}"
+          print("\n".join(sums))
           print(f"Verified {len(sums)} reproducible artifact checksums.")

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -47,6 +48,7 @@ const scriptSrc = fs.readFileSync(process.env.DEAI_SCRIPT_FILE, 'utf8');
 const payload = JSON.parse(process.env.DEAI_PAYLOAD || '{}');
 
 function makeEl(id) {
+  const _listeners = {};
   return {
     id,
     value: '',
@@ -57,7 +59,8 @@ function makeEl(id) {
     style: {},
     dataset: {},
     classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {},
+    addEventListener(ev, fn) { (_listeners[ev] ||= []).push(fn); },
+    async trigger(ev) { for (const fn of (_listeners[ev] || [])) await fn(); },
     appendChild() {},
     remove() {},
     click() {},
@@ -133,6 +136,8 @@ const ctx = {
   },
   setTimeout,
   clearTimeout,
+  AbortController: globalThis.AbortController,
+  navigator: { clipboard: { _text: '', async writeText(t) { this._text = String(t); } } },
   console,
   __PAYLOAD__: payload,
 };
@@ -179,51 +184,92 @@ def test_web_script_has_zero_regex_lookbehinds_for_safari_compat():
 
 
 def test_web_redactor_formatted_fullwidth_custom_note_and_collision_safety():
+    p1 = "138" + "0000" + "0001"
+    pA = "138" + "1111" + "1111"
+    pB = "139" + "2222" + "2222"
     out = _run_web_js(
         r"""
-        const orig = '已有[联系电话1]，实际手机138-0000-0001，全角１３８０００００００２，身份证１１０１０１１９９００１０１１２３Ｘ，老证110101850101123，银行卡6222 0210 0111 2222 333，邮箱ｔｅｓｔ＠ｅｘａｍｐｌｅ．ｃｏｍ，主体星澜测科公司。';
-        const note = '保留星澜测科公司与138-0000-0001相关要件';
-        const r = E.redactWithSession(orig, note, '星澜测科公司');
-        // Model returns full-width bracket on one placeholder and drops none
-        const modelOut = r.redactedBody.replace('[联系电话2]', '［联系电话2］');
+        // N-P0-1: brackets containing real PII must NOT bypass redaction; partial custom term must not truncate phone
+        const orig = '已有[联系电话1]，括号绕过[手机号：' + P.p1 + ']，双空格138  0000  0002，非常规1 3800 000003，NBSP138\u00A00000\u00A00004，中文邮测试@example.invalid，IDN用户@测试.中国，全角１３８０００００００５，身份证１１０１０１１９９００１０１１２３Ｘ，老证110101850101123，银行卡6222 0210 0111 2222 333，主体星澜测科公司。';
+        const note = '［邮箱：note@example.invalid］保留星澜测科公司与' + P.p1 + '以及备注独有方海棠律所';
+        const r = E.redactWithSession(orig, note, '星澜测科公司,海棠律所,13800');
+
+        // Model returns full-width bracket on first phone placeholder, leaves note-only placeholder absent
+        const firstPhonePh = r.snapshot.entries.find((e) => e.real === P.p1).placeholder;
+        const fwFirst = '［' + firstPhonePh.slice(1, -1) + '］';
+        const modelOut = r.redactedBody.replace(firstPhonePh, fwFirst);
         const restored = E.restoreTextWithReport(modelOut, r.snapshot);
-        // Simulate missing placeholder + hallucinated placeholder warning
-        const badRestore = E.restoreTextWithReport('改稿丢了所有映射且多了[联系电话99]', r.snapshot);
+
+        // N-P0-3: sequential copy A then B gets distinct session IDs; restoring A against B aborts cleanly
+        const runA = E.redactWithSession('原告电话' + P.pA + '，重提' + P.pA + '。', '', '');
+        const runB = E.redactWithSession('原告电话' + P.pB + '。', '', '');
+        const crossTry = E.restoreTextWithReport(runA.redactedBody, runB.snapshot, { abortOnCrossSession: true });
+
+        // Count mismatch (2 -> 1 and 2 -> 3) & full-width digit corruption
+        const phA = runA.snapshot.entries[0].placeholder;
+        const countDrop = E.restoreTextWithReport(`原告电话${phA}。`, runA.snapshot);
+        const countDup = E.restoreTextWithReport(`${phA} ${phA} ${phA}`, runA.snapshot);
+        const fwDigit = '［' + phA.slice(1, -1).replace(/1$/, '１') + '］';
+        const fwCorrupt = E.restoreTextWithReport(`原告电话${fwDigit}。`, runA.snapshot);
+
         return {
+          orig,
           redactedBody: r.redactedBody,
           redactedNote: r.redactedNote,
           entries: r.snapshot.entries,
           restoredText: restored.text,
           restoredMissing: restored.missing,
           restoredUnresolved: restored.unresolved,
-          badMissingCount: badRestore.missing.length,
-          badUnresolved: badRestore.unresolved,
+          restoredCountMismatches: restored.countMismatches,
+          sidA: runA.snapshot.sessionId,
+          sidB: runB.snapshot.sessionId,
+          crossAborted: crossTry.aborted,
+          crossTextHasB: crossTry.text.includes(P.pB),
+          crossUnresolved: crossTry.unresolved,
+          countDropMismatches: countDrop.countMismatches,
+          countDupMismatches: countDup.countMismatches,
+          fwCorruptMissing: fwCorrupt.missing,
+          fwCorruptUnresolved: fwCorrupt.unresolved,
         };
-        """
+        """,
+        {"p1": p1, "pA": pA, "pB": pB},
     )
-    assert "138-0000-0001" not in out["redactedBody"]
-    assert "１３８０００００００２" not in out["redactedBody"]
-    assert "１１０１０１１９９００１０１１２３Ｘ" not in out["redactedBody"]
-    assert "110101850101123" not in out["redactedBody"]
-    assert "6222 0210 0111 2222 333" not in out["redactedBody"]
-    assert "ｔｅｓｔ＠ｅｘａｍｐｌｅ．ｃｏｍ" not in out["redactedBody"]
-    assert "星澜测科公司" not in out["redactedBody"]
+    # N-P0-1 & N-P0-2: zero raw PII leaks in body OR note
+    for leaked in (
+        p1,
+        "138  0000  0002",
+        "1 3800 000003",
+        "138\u00A00000\u00A00004",
+        "测试@example.invalid",
+        "用户@测试.中国",
+        "１３８０００００００５",
+        "１１０１０１１９９００１０１１２３Ｘ",
+        "110101850101123",
+        "6222 0210 0111 2222 333",
+        "星澜测科公司",
+    ):
+        assert leaked not in out["redactedBody"], f"Leaked {leaked!r} in body: {out['redactedBody']}"
+    assert "000001" not in out["redactedBody"], "Short custom term 13800 truncated full phone!"
+    assert "note@example.invalid" not in out["redactedNote"]
     assert "星澜测科公司" not in out["redactedNote"]
-    assert "138-0000-0001" not in out["redactedNote"]
-    # Existing [联系电话1] must stay reserved, never allocated to a real phone
-    allocated = {e["placeholder"] for e in out["entries"]}
-    assert "[联系电话1]" not in allocated
-    assert "[联系电话2]" in allocated
-    # Roundtrip restores original text cleanly (including full-width bracket variant)
-    assert out["restoredText"] == (
-        "已有[联系电话1]，实际手机138-0000-0001，全角１３８０００００００２，"
-        "身份证１１０１０１１９９００１０１１２３Ｘ，老证110101850101123，"
-        "银行卡6222 0210 0111 2222 333，邮箱ｔｅｓｔ＠ｅｘａｍｐｌｅ．ｃｏｍ，主体星澜测科公司。"
-    )
+    assert p1 not in out["redactedNote"]
+    # Existing [联系电话1] stays reserved & intact
+    assert "[联系电话1]" in out["redactedBody"]
+    assert out["restoredText"] == out["orig"]
+    # Note-only entity 海棠律所 must NOT trigger missing warning
     assert out["restoredMissing"] == []
     assert out["restoredUnresolved"] == []
-    assert out["badMissingCount"] == len(out["entries"])
-    assert "[联系电话99]" in out["badUnresolved"]
+    assert out["restoredCountMismatches"] == []
+
+    # N-P0-3 checks
+    assert out["sidA"] != out["sidB"]
+    assert out["crossAborted"] is True
+    assert out["crossTextHasB"] is False
+    assert len(out["crossUnresolved"]) == 1
+    assert out["countDropMismatches"][0]["expected"] == 2 and out["countDropMismatches"][0]["actual"] == 1
+    assert out["countDupMismatches"][0]["expected"] == 2 and out["countDupMismatches"][0]["actual"] == 3
+    assert len(out["fwCorruptMissing"]) == 1
+    assert len(out["fwCorruptUnresolved"]) == 1
 
 
 def test_web_diff_surrogate_pairs_prefix_trim_protected_modal_and_alignment():
@@ -251,8 +297,14 @@ def test_web_diff_surrogate_pairs_prefix_trim_protected_modal_and_alignment():
         const longOps = E.diffStrings(pre + '旧词' + suf, pre + '新词' + suf, true);
         // Unrelated paragraphs must NOT be paired (must emit del + ins)
         const aligned = E.alignParagraphs(['甲乙丙丁戊己庚辛'], ['一二三四五六七八']);
-        // Protected modal word "不得" must remain eq when flanked by edits
+        // Protected modal word "不得" & legal word "自认" must remain eq when flanked by edits
         const modalOps = E.diffStrings('严重违约不得延迟付款', '违约不得逾期付款', true);
+        const zirenOps = E.diffStrings('原告自认属实', '对方自认无效', true);
+        // N-P1-3: 400 -> 401 paragraphs with 1 insert at start & 1 edit at end preserves 399 exact pairs
+        const base400 = Array.from({ length: 400 }, (_, i) => `第${i + 1}条独立案情事实陈述内容。`);
+        const rev401 = ['新增首段导语。', ...base400.slice(0, 399), base400[399] + '补'];
+        const bigAligned = E.alignParagraphs(base400, rev401);
+        const exactPairs = bigAligned.filter((r) => r.type === 'pair' && r.a === r.b).length;
         return {
           rebuiltA,
           rebuiltB,
@@ -262,6 +314,10 @@ def test_web_diff_surrogate_pairs_prefix_trim_protected_modal_and_alignment():
           longLastOp: longOps[longOps.length - 1],
           alignedTypes: aligned.map((r) => r.type).sort(),
           modalEqs: modalOps.filter((o) => o.op === 'eq').map((o) => o.text),
+          zirenEqs: zirenOps.filter((o) => o.op === 'eq').map((o) => o.text),
+          bigFirst: bigAligned[0],
+          bigLast: bigAligned[bigAligned.length - 1],
+          exactPairs,
         };
         """
     )
@@ -273,6 +329,10 @@ def test_web_diff_surrogate_pairs_prefix_trim_protected_modal_and_alignment():
     assert out["longLastOp"]["op"] == "eq" and len(out["longLastOp"]["text"]) >= 800
     assert out["alignedTypes"] == ["del", "ins"]
     assert any("不得" in t for t in out["modalEqs"])
+    assert any("自认" in t for t in out["zirenEqs"])
+    assert out["exactPairs"] == 399
+    assert out["bigFirst"]["type"] == "ins" and out["bigFirst"]["b"] == "新增首段导语。"
+    assert out["bigLast"]["type"] == "pair" and out["bigLast"]["b"].endswith("补")
 
 
 def test_web_docx_export_wml_order_dos_date_and_xml_control_char_guard(tmp_path: Path):
@@ -318,6 +378,41 @@ def test_web_docx_export_wml_order_dos_date_and_xml_control_char_guard(tmp_path:
         assert pg_mar.get(f"{W}{attr}") is not None
 
 
+def test_r10_web_docx_trailing_paragraph_operations_no_sentinel_mark(tmp_path: Path):
+    out = _run_web_js(
+        r"""
+        async function b64Of(orig, rev) {
+          const blob = E.buildLegalDocxBlob(orig, rev, 'redline');
+          return Buffer.from(await blob.arrayBuffer()).toString('base64');
+        }
+        return {
+          replaceLast: await b64Of('首段\n\n甲甲甲', '首段\n\n乙乙乙'),
+          addLast: await b64Of('首段', '首段\n\n末段'),
+          delLast: await b64Of('首段\n\n末段', '首段'),
+        };
+        """
+    )
+    for key in ("replaceLast", "addLast", "delLast"):
+        p = tmp_path / f"{key}.docx"
+        p.write_bytes(base64.b64decode(out[key]))
+        with zipfile.ZipFile(p, "r") as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        paras = root.findall(f".//{W}body/{W}p")
+        # Final <w:p> in <w:body> must NEVER carry a paragraph-mark <w:del/> or <w:ins/> (eliminates trailing blank para)
+        last_ppr_rpr = paras[-1].find(f"{W}pPr/{W}rPr")
+        if last_ppr_rpr is not None:
+            assert last_ppr_rpr.find(f"{W}del") is None
+            assert last_ppr_rpr.find(f"{W}ins") is None
+        if key == "replaceLast":
+            assert len(paras) == 2
+        elif key == "addLast":
+            assert len(paras) == 2
+            assert paras[0].find(f"{W}pPr/{W}rPr/{W}ins") is not None
+        elif key == "delLast":
+            assert len(paras) == 2
+            assert paras[0].find(f"{W}pPr/{W}rPr/{W}del") is not None
+
+
 def test_web_and_python_audit_engine_parity():
     vmod = _load_verify()
     orig = (
@@ -358,8 +453,86 @@ def test_web_and_python_audit_engine_parity():
     assert "足以认定" in py_pre["locked_elements"]["proof_and_liability_terms"]
     assert any("足以认定" in x for x in js_out["pre"]["locked"]["证明程度与责任形态"])
 
+    # N-P1-1 & N-P1-2: Shared extended Unicode & uppercase RMB parity fixture matrix
+    fixtures = [
+        ("arabic_indic_money", "支付٣元。", "支付完成。"),
+        ("arabic_indic_case", "见（٢٠٢٥）粤01民初1号。", "见前文。"),
+        ("arabic_indic_dur", "期限٣天。", "期限已过。"),
+        ("single_cp_book", "见《𠮷》规定。", "见相关规定。"),
+        ("three_emoji_quote", "原话：“😀😀😀”。", "原话略。"),
+        ("twenty_cp_brace", "主体{{" + "𠮷" * 20 + "}}违约。", "主体违约。"),
+        ("nel_recent_ai", "第一句\u0085近年来，行业变化。", "第一句\u0085近年来，行业变化。"),
+        ("ls_recent_ai", "第一句\u2028近年来，行业变化。", "第一句\u2028近年来，行业变化。"),
+        ("bom_200_threshold", "\uFEFF" + "甲" * 199, "甲" * 100),
+        ("single_yuan_upper", "违约金壹元。", "违约金贰元。"),
+        ("jiao_fen_upper", "货款人民币壹佰元伍角。", "货款人民币壹佰元陆角。"),
+    ]
+    js_matrix = _run_web_js(
+        r"""
+        return P.fixtures.map(([name, o, r]) => {
+          const res = E.runCompareAudit(o, r);
+          return { name, status: res.status, failN: res.failN, warnN: res.warnN };
+        });
+        """,
+        {"fixtures": fixtures},
+    )
+    for (name, o, r), js_r in zip(fixtures, js_matrix):
+        py_r = vmod.verify_texts(o, r)
+        assert (py_r["status"], py_r["summary"]["fail_count"], py_r["summary"]["warn_count"]) == (
+            js_r["status"],
+            js_r["failN"],
+            js_r["warnN"],
+        ), f"Python/JS parity drift on {name}: py={py_r['status']}/{py_r['summary']['fail_count']}/{py_r['summary']['warn_count']} vs js={js_r}"
+    # Verify specific expectations on N-P1-2
+    assert js_matrix[-2]["status"] == "FAIL"
+    assert js_matrix[-1]["status"] == "FAIL"
 
-def test_web_docx_import_bounded_deflate_and_xml_validation(tmp_path: Path):
+
+def _build_synthetic_zip64_eocd_docx(xml_bytes: bytes, *, fake_cd_count: int | None = None) -> bytes:
+    """Build a minimal stored .docx that uses a true ZIP64 EOCD + ZIP64 EOCD Locator."""
+    import zlib
+
+    fname = b"word/document.xml"
+    crc = zlib.crc32(xml_bytes) & 0xFFFFFFFF
+    size = len(xml_bytes)
+    local_hdr = (
+        struct.pack("<IHHHHHIIIHH", 0x04034B50, 45, 0, 0, 0, 0, crc, size, size, len(fname), 0)
+        + fname
+        + xml_bytes
+    )
+    cd_off = len(local_hdr)
+    cd_rec = (
+        struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50, 45, 45, 0, 0, 0, 0, crc, size, size, len(fname), 0, 0, 0, 0, 0, 0,
+        )
+        + fname
+    )
+    cd_size = len(cd_rec)
+    z64_eocd_off = cd_off + cd_size
+    entry_count = 1 if fake_cd_count is None else fake_cd_count
+    # 56-byte ZIP64 EOCD record (signature + 44-byte payload size + fixed fields)
+    z64_eocd = struct.pack(
+        "<IQHHIIQQQQ",
+        0x06064B50,
+        44,
+        45,
+        45,
+        0,
+        0,
+        entry_count,
+        entry_count,
+        cd_size,
+        cd_off,
+    )
+    # 20-byte ZIP64 EOCD Locator
+    z64_loc = struct.pack("<IIQI", 0x07064B50, 0, z64_eocd_off, 1)
+    # Classic 22-byte EOCD with 0xFFFF / 0xFFFFFFFF sentinels triggering ZIP64 EOCD parsing
+    eocd = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    return local_hdr + cd_rec + z64_eocd + z64_loc + eocd
+
+
+def test_web_docx_import_bounded_deflate_zip64_dup_and_xml_validation(tmp_path: Path):
     # 1. Valid deflated .docx
     good_docx = tmp_path / "good.docx"
     with zipfile.ZipFile(good_docx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -368,7 +541,38 @@ def test_web_docx_import_bounded_deflate_and_xml_validation(tmp_path: Path):
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             "<w:body><w:p><w:r><w:t>合规导入测试</w:t></w:r></w:p></w:body></w:document>",
         )
-    # 2. Compressed bomb (small compressed size, larger inflated size than tiny test limit)
+    # 2. Valid ZIP64 entry extra-field .docx + true ZIP64 EOCD .docx + oversized ZIP64 EOCD (NEW-P1-4)
+    zip64_docx = tmp_path / "zip64.docx"
+    with zipfile.ZipFile(zip64_docx, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+        with zf.open("word/document.xml", "w", force_zip64=True) as fh:
+            fh.write(
+                (
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    "<w:body><w:p><w:r><w:t>ZIP64合规测试</w:t></w:r></w:p></w:body></w:document>"
+                ).encode("utf-8")
+            )
+    z64_eocd_bytes = _build_synthetic_zip64_eocd_docx(
+        (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>真ZIP64-EOCD测试</w:t></w:r></w:p></w:body></w:document>"
+        ).encode("utf-8")
+    )
+    z64_oversize_bytes = _build_synthetic_zip64_eocd_docx(
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>',
+        fake_cd_count=5000,
+    )
+    # 3. Duplicate & OPC ASCII-case-colliding word/document.xml ZIP (NEW-P1-3)
+    dup_docx = tmp_path / "dup.docx"
+    with zipfile.ZipFile(dup_docx, "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST</w:t></w:r></w:p></w:body></w:document>',
+        )
+        zf.writestr(
+            "WORD/DOCUMENT.XML",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>LAST</w:t></w:r></w:p></w:body></w:document>',
+        )
+    # 4. Compressed bomb (small compressed size, larger inflated size than tiny test limit)
     bomb_docx = tmp_path / "bomb.docx"
     with zipfile.ZipFile(bomb_docx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -376,7 +580,7 @@ def test_web_docx_import_bounded_deflate_and_xml_validation(tmp_path: Path):
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             f"<w:body><w:p><w:r><w:t>{'A' * 50000}</w:t></w:r></w:p></w:body></w:document>",
         )
-    # 3. Malformed XML & wrong root element
+    # 5. Malformed XML & wrong root element
     bad_xml_docx = tmp_path / "bad_xml.docx"
     with zipfile.ZipFile(bad_xml_docx, "w") as zf:
         zf.writestr("word/document.xml", "<broken>")
@@ -391,6 +595,14 @@ def test_web_docx_import_bounded_deflate_and_xml_validation(tmp_path: Path):
           return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
         };
         const goodText = await E.readDocxTextFromBuffer(toBuf(P.good));
+        const zip64Text = await E.readDocxTextFromBuffer(toBuf(P.zip64));
+        const z64EocdText = await E.readDocxTextFromBuffer(toBuf(P.z64Eocd));
+        let z64OverErr = '';
+        try { await E.readDocxTextFromBuffer(toBuf(P.z64Over)); }
+        catch (e) { z64OverErr = e.message; }
+        let dupErr = '';
+        try { await E.readDocxTextFromBuffer(toBuf(P.dup)); }
+        catch (e) { dupErr = e.message; }
         let bombErr = '';
         try { await E.readDocxTextFromBuffer(toBuf(P.bomb), { maxXmlBytes: 1024 }); }
         catch (e) { bombErr = e.message; }
@@ -400,16 +612,121 @@ def test_web_docx_import_bounded_deflate_and_xml_validation(tmp_path: Path):
         let wrongRootErr = '';
         try { await E.readDocxTextFromBuffer(toBuf(P.wrongRoot)); }
         catch (e) { wrongRootErr = e.message; }
-        return { goodText, bombErr, badXmlErr, wrongRootErr };
+        return { goodText, zip64Text, z64EocdText, z64OverErr, dupErr, bombErr, badXmlErr, wrongRootErr };
         """,
         {
             "good": base64.b64encode(good_docx.read_bytes()).decode("ascii"),
+            "zip64": base64.b64encode(zip64_docx.read_bytes()).decode("ascii"),
+            "z64Eocd": base64.b64encode(z64_eocd_bytes).decode("ascii"),
+            "z64Over": base64.b64encode(z64_oversize_bytes).decode("ascii"),
+            "dup": base64.b64encode(dup_docx.read_bytes()).decode("ascii"),
             "bomb": base64.b64encode(bomb_docx.read_bytes()).decode("ascii"),
             "badXml": base64.b64encode(bad_xml_docx.read_bytes()).decode("ascii"),
             "wrongRoot": base64.b64encode(wrong_root_docx.read_bytes()).decode("ascii"),
         },
     )
     assert out["goodText"] == "合规导入测试"
+    assert out["zip64Text"] == "ZIP64合规测试"
+    assert out["z64EocdText"] == "真ZIP64-EOCD测试"
+    assert "条目数" in out["z64OverErr"] and "上限" in out["z64OverErr"]
+    assert "重名" in out["dupErr"]
     assert "上限" in out["bombErr"]
     assert "解析失败" in out["badXmlErr"]
     assert "w:document" in out["wrongRootErr"]
+
+
+def test_web_ui_copy_disables_stale_snapshot_and_streaming_raf_coalescing():
+    """Verify N-P0-3 (turning off auto-redact clears stale snapshot) & N-P2-1 (streaming RAF coalescing)."""
+    phone = "138" + "0000" + "0001"
+    out = _run_web_js(
+        r"""
+        // 1. N-P0-3: Copy draft A with redact ON, then copy draft B with redact OFF -> stale snapshot cleared
+        document.getElementById('origInput').value = '联系 ' + P.phone;
+        document.getElementById('chkAutoRedact').checked = true;
+        await document.getElementById('btnCopyPrompt').trigger('click');
+        const badgeAfterOn = document.getElementById('redactCountBadge').textContent;
+
+        document.getElementById('chkAutoRedact').checked = false;
+        await document.getElementById('btnCopyPrompt').trigger('click');
+        const badgeAfterOff = document.getElementById('redactCountBadge').textContent;
+
+        document.getElementById('revInput').value = '回复 [联系电话-S1-1]';
+        await document.getElementById('btnRestoreRedact').trigger('click');
+        const revAfterClearedRestore = document.getElementById('revInput').value;
+
+        // 2. N-P2-1: Rapid multi-chunk SSE stream coalesces intermediate paints via requestAnimationFrame
+        localStorage.setItem('deai_byok_cfg', JSON.stringify({
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: 'test-model',
+          apiKey: '',
+        }));
+        document.getElementById('origInput').value = '请致电 ' + P.phone + ' 核实情况。';
+        document.getElementById('chkAutoRedact').checked = true;
+
+        const revEl = document.getElementById('revInput');
+        let revValue = '';
+        let writeCount = 0;
+        Object.defineProperty(revEl, 'value', {
+          get() { return revValue; },
+          set(v) { revValue = String(v); writeCount++; },
+          configurable: true,
+        });
+
+        let rafScheduled = 0;
+        let rafQueue = [];
+        let nextRafId = 1;
+        window.requestAnimationFrame = (cb) => {
+          rafScheduled++;
+          const id = nextRafId++;
+          rafQueue.push({ id, cb });
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+          rafQueue = rafQueue.filter((item) => item.id !== id);
+        };
+
+        const enc = new TextEncoder();
+        const chunks = [
+          'data: {"choices":[{"delta":{"content":"请致电 "}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"[联系"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"电话-S2"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"-1]"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":" 核实"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"情况。"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ];
+        let idx = 0;
+        window.fetch = async () => ({
+          ok: true,
+          body: {
+            getReader() {
+              return {
+                async read() {
+                  if (idx >= chunks.length) return { done: true };
+                  return { done: false, value: enc.encode(chunks[idx++]) };
+                },
+              };
+            },
+          },
+        });
+
+        await document.getElementById('btnRunAi').trigger('click');
+        return {
+          badgeAfterOn,
+          badgeAfterOff,
+          revAfterClearedRestore,
+          rafScheduled,
+          writeCount,
+          finalRev: revValue,
+        };
+        """,
+        {"phone": phone},
+    )
+    assert "S1" in out["badgeAfterOn"]
+    assert out["badgeAfterOff"] == "0 项映射"
+    assert out["revAfterClearedRestore"] == "回复 [联系电话-S1-1]"
+    # 6 content deltas in one burst coalesce to 1 pending RAF schedule (cancelled at stream end) + 1 init + 1 final write
+    assert out["rafScheduled"] == 1
+    assert out["writeCount"] <= 3
+    assert phone in out["finalRev"]
+    assert "[联系电话-" not in out["finalRev"]

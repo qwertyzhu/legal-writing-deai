@@ -254,7 +254,8 @@ def write_zip(
         for path in files:
             rel = path.relative_to(base).as_posix()
             info = zipfile.ZipInfo(rel, date_time=ZIP_TIMESTAMP)
-            info.compress_type = zipfile.ZIP_DEFLATED
+            # ZIP_STORED guarantees bit-identical SHA-256 across all OS/Python/zlib-ng toolchains (~330 KB << 10 MB limit)
+            info.compress_type = zipfile.ZIP_STORED
             info.create_system = 3
             info.external_attr = UNIX_FILE_ATTR
             if not rel.isascii():
