@@ -243,3 +243,90 @@ def test_stdlib_docx_reader(tmp_path: Path):
     extracted = vmod.extract_docx_text(p)
     assert "2026年1月1日签署合同（见证据1）。" in extracted
     assert "已删旧字" not in extracted
+
+
+def test_uppercase_rmb_hundred_and_fullwidth_and_cjk_boundaries():
+    orig = (
+        "于２０２６-０１-１０签署，[公司主体１]支付人民币壹佰元整（小写１００元），"
+        "利率５％，期限３日，哈希e3b0c44298fc1c149afbf4c8996fb924值。"
+    )
+    rev_ok = (
+        "于2026-01-10签署，[公司主体1]支付人民币壹佰元整（小写100元），"
+        "利率5%，期限3日，哈希e3b0c44298fc1c149afbf4c8996fb924值。"
+    )
+    rep_ok = vmod.verify_texts(orig, rev_ok)
+    assert rep_ok["status"] == "PASS"
+
+    rev_drop_upper = (
+        "于2026-01-10签署，[公司主体1]支付小写100元，"
+        "利率5%，期限3日，哈希e3b0c44298fc1c149afbf4c8996fb924值。"
+    )
+    rep_drop = vmod.verify_texts(orig, rev_drop_upper)
+    assert rep_drop["status"] == "FAIL"
+    assert "monetary_amounts" in _cats(rep_drop, "FAIL")
+    assert any("人民币壹佰元整" in i["items"] for i in rep_drop["issues"] if i["severity"] == "FAIL")
+
+    rev_drop_hash_date = (
+        "于2026-01-11签署，[公司主体1]支付人民币壹佰元整（小写100元），"
+        "利率5%，期限3日，哈希00000000000000000000000000000000值。"
+    )
+    rep_hd = vmod.verify_texts(orig, rev_drop_hash_date)
+    assert {"dates", "evidence_ids"}.issubset(_cats(rep_hd, "FAIL"))
+
+
+def test_ellipsis_lazy_omission_and_cr_newlines_and_unrounded_ratio():
+    orig = "第一段事实。\r第二段事实。" + ("测试事实经过" * 40)
+    rev_lazy = "第一段事实。\r……略"
+    rep = vmod.verify_texts(orig, rev_lazy)
+    assert rep["status"] == "FAIL"
+    assert "lazy_omission" in _cats(rep, "FAIL")
+
+    # 200 chars -> 109 chars => raw ratio 0.545 (< 0.55), must trigger shrinkage
+    orig_200 = "甲" * 200
+    rev_109 = "甲" * 109
+    rep_ratio = vmod.verify_texts(orig_200, rev_109)
+    assert "length_shrinkage" in _cats(rep_ratio, "WARN")
+
+
+def test_bounded_docx_limits_and_controlled_cli_errors(tmp_path: Path, monkeypatch):
+    import pytest
+
+    # 1. Non-ZIP .docx returns controlled exit code 3 (no traceback)
+    bad_zip = tmp_path / "broken.docx"
+    bad_zip.write_bytes(b"not a zip at all")
+    with pytest.raises(vmod.DeaiInputError):
+        vmod.extract_docx_text(bad_zip)
+    assert vmod.main(["--audit-only", str(bad_zip)]) == 3
+
+    # 2. Malformed XML inside ZIP returns controlled exit code 3
+    bad_xml = tmp_path / "badxml.docx"
+    with zipfile.ZipFile(bad_xml, "w") as zf:
+        zf.writestr("word/document.xml", b"<w:document><unclosed>")
+    assert vmod.main(["--audit-only", str(bad_xml)]) == 3
+
+    # 3. Inflated XML size cap enforcement
+    big_docx = tmp_path / "big.docx"
+    xml_body = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body><w:p><w:r><w:t>{'测' * 500}</w:t></w:r></w:p></w:body></w:document>"
+    )
+    with zipfile.ZipFile(big_docx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", xml_body.encode("utf-8"))
+    monkeypatch.setattr(vmod, "MAX_DOCX_XML_BYTES", 256)
+    with pytest.raises(vmod.DeaiInputError):
+        vmod.extract_docx_text(big_docx)
+
+
+def test_json_output_collision_guard(tmp_path: Path):
+    orig = tmp_path / "orig.txt"
+    rev = tmp_path / "rev.txt"
+    orig.write_text("原告主张违约。", encoding="utf-8")
+    rev.write_text("原告主张违约。", encoding="utf-8")
+
+    rc = vmod.main([str(orig), str(rev), "--json", str(orig)])
+    assert rc == 3
+    assert orig.read_text(encoding="utf-8") == "原告主张违约。"
+
+    rc2 = vmod.main([str(orig), str(rev), "--json", str(rev)])
+    assert rc2 == 3
+    assert rev.read_text(encoding="utf-8") == "原告主张违约。"

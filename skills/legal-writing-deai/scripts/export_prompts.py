@@ -68,7 +68,7 @@ def build_toolbox_payload(genres_data: dict) -> dict:
         "badge": "全领域文书通用",
         "recommendedSlot": "fast",
         "desc": "全面覆盖民事、民商事、知产、刑事、行政、执行仲裁、非诉及通用法律文书：只改表达不改法律含义，清除词汇/排版双 AI 腔与逻辑滑坡，保护程序套语并附 7 列核对表。",
-        "placeholder": "请粘贴需要去 AI 味润色的任意文书初稿（起诉状、要素式诉状、答辩状、上诉状、代理词、质证意见、刑事辩护词、取保/不诉申请、行政起诉/复议状、执行异议、律师函、法律意见书、情况说明等）…",
+        "placeholder": "请粘贴需要去 AI 味润色的任意文书初稿（起诉状、要素式诉状、答辩状、上诉状、代理词、质证意见、刑事辩护词、取保/不诉申请、行政起诉/复议状、执行异议、律师函、法律意见书、情况说明等）。默认按「标准」档执行；如需仅清 AI 腔不动结构请注明「轻改」，需压缩注水长稿请注明「精简」…",
         "presetOptions": preset_options,
         "systemPrompt": TOOLBOX_SYSTEM_PROMPT,
     }
@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered, encoding="utf-8")
+        args.output.write_text(rendered, encoding="utf-8", newline="\n")
     else:
         print(rendered, end="")
     return 0

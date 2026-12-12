@@ -1,13 +1,14 @@
 ---
 name: legal-writing-deai
-slug: legal-writing-deai
-displayName: "中国法律文书去 AI 味（De-AI）"
-version: "0.3.0"
-summary: "中文法律文书去 AI 化改稿：12 类全领域体例规则 + 改前扫雷/改后零依赖校验 + Word 原生修订批注 + 独立离线 HTML 小工具"
 description: "中文法律文书去 AI 化改稿（涵盖民商事、知产、刑事、行政、执行仲裁、非诉函件及常法文书）：把 AI 生成的法律分析腔改成资深中国执业律师的实务笔法，只改表达不改法律含义；先交完整改稿，再以 7 列表格单列可能影响法律含义的修改供律师确认，并支持改前自动体检打标、改后零依赖确定性核验、Word (.docx) 原生修订及批注输出，另附手机/电脑离线可用的独立单文件 HTML 工具。当用户说「去AI味」「去AI化」「这段像AI写的」「润色成律师笔法」「改成实务文书」「删掉套话空话」，或直接提供起诉状、要素式诉状、答辩状、上诉状、代理词、质证意见、刑事辩护词、取保/不诉申请、行政起诉/复议状、执行异议、律师函、法律意见书、情况说明要求改文风时使用。不用于从零起草文书、脱敏或检索判赔。"
-tags: [legal, chinese-law, legal-writing, de-ai, docx, litigation]
 license: "Apache-2.0"
-homepage: "https://github.com/qwertyzhu/legal-writing-deai"
+metadata:
+  slug: legal-writing-deai
+  displayName: "中国法律文书去 AI 味（De-AI）"
+  version: "0.3.1"
+  summary: "中文法律文书去 AI 化改稿：12 类全领域体例规则 + 改前扫雷/改后零依赖校验 + Word 原生修订批注 + 独立离线 HTML 小工具"
+  tags: "legal, chinese-law, legal-writing, de-ai, docx, litigation"
+  homepage: "https://github.com/qwertyzhu/legal-writing-deai"
 ---
 
 # 中文法律文书去 AI 化改稿（Legal Writing De-AI）

@@ -252,3 +252,252 @@ def test_skips_paragraph_with_existing_track_changes_safely(tmp_path: Path):
     assert report["modified_paragraphs"] == 1
     assert len(report["skipped_paragraphs"]) == 1
     assert report["skipped_paragraphs"][0]["paragraph_index"] == 1
+
+
+def test_rejects_emptying_table_cell_before_writing(tmp_path: Path):
+    src = _make_sample_docx(tmp_path / "tbl.docx", ["标题"], with_table=True)
+    records = tc.dump_paragraphs_json(src)
+    cell_para = [r for r in records if r["location"] == "table_cell"][0]
+    out = tmp_path / "should_not_exist.docx"
+    with pytest.raises(tc.TrackChangesError, match="table cell"):
+        tc.generate_redline_from_edits(
+            src,
+            [{"paragraph_index": cell_para["paragraph_index"], "revised_text": None}],
+            out,
+        )
+    assert not out.exists()
+
+
+def test_signed_numeric_comment_id_normalization_and_collision_detection(tmp_path: Path):
+    src = _make_sample_docx(tmp_path / "signed.docx", ["第一段。", "第二段。"])
+    step1 = tmp_path / "step1.docx"
+    tc.generate_redline_from_edits(
+        src,
+        [{"paragraph_index": 0, "revised_text": "第一段。", "note": "初始批注"}],
+        step1,
+        iso_date="2026-06-18T00:00:00Z",
+    )
+    # Rewrite comment w:id from "1" to "+1" inside step1
+    signed_src = tmp_path / "signed_src.docx"
+    with zipfile.ZipFile(step1, "r") as zin, zipfile.ZipFile(signed_src, "w") as zout:
+        for item in zin.infolist():
+            raw = zin.read(item.filename)
+            if item.filename in ("word/document.xml", "word/comments.xml"):
+                raw = raw.replace(b'w:id="1"', b'w:id="+1"')
+            zout.writestr(item, raw)
+
+    step2 = tmp_path / "step2.docx"
+    rep = tc.generate_redline_from_edits(
+        signed_src,
+        [{"paragraph_index": 1, "revised_text": "第二段已改。", "note": "新增批注"}],
+        step2,
+        iso_date="2026-06-19T00:00:00Z",
+    )
+    assert rep["verification"]["status"] == "ok"
+    with zipfile.ZipFile(step2, "r") as zf:
+        c_root = etree.fromstring(zf.read("word/comments.xml"))
+    ids = [tc._decimal_id(c.get(f"{W}id")) for c in c_root.findall(f"{W}comment")]
+    assert len(ids) == 2 and len(set(ids)) == 2
+
+
+def test_creates_missing_document_rels_and_supports_non_default_comments_part(tmp_path: Path):
+    # Minimal .docx with NO word/_rels/document.xml.rels
+    no_rels = tmp_path / "no_rels.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>测试段落。</w:t></w:r></w:p></w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(no_rels, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    out1 = tmp_path / "out_created_rels.docx"
+    rep1 = tc.generate_redline_from_edits(
+        no_rels,
+        [{"paragraph_index": 0, "revised_text": "测试段落修改。", "note": "补建关系批注"}],
+        out1,
+    )
+    assert rep1["verification"]["status"] == "ok"
+    with zipfile.ZipFile(out1, "r") as zf:
+        assert "word/_rels/document.xml.rels" in zf.namelist()
+        assert "word/comments.xml" in zf.namelist()
+
+    # Non-default comments target: word/alt-comments.xml
+    alt_src = tmp_path / "alt_comments_src.docx"
+    with zipfile.ZipFile(out1, "r") as zin, zipfile.ZipFile(alt_src, "w") as zout:
+        for item in zin.infolist():
+            raw = zin.read(item.filename)
+            if item.filename == "word/comments.xml":
+                zout.writestr("word/alt-comments.xml", raw)
+            elif item.filename == "word/_rels/document.xml.rels":
+                zout.writestr(item.filename, raw.replace(b'Target="comments.xml"', b'Target="alt-comments.xml"'))
+            elif item.filename == "[Content_Types].xml":
+                zout.writestr(item.filename, raw.replace(b"/word/comments.xml", b"/word/alt-comments.xml"))
+            else:
+                zout.writestr(item, raw)
+
+    # Add a fresh paragraph to alt_src without existing track changes so we can append a second comment
+    alt_out = tmp_path / "alt_out.docx"
+    rep2 = tc.generate_redline_from_edits(
+        alt_src,
+        [{"paragraph_index": 0, "revised_text": "测试段落。", "note": "追加到alt"}],
+        alt_out,
+    )
+    # Paragraph 0 already has track changes so edit is skipped, verify non-default part resolution still works cleanly
+    with zipfile.ZipFile(alt_out, "r") as zf:
+        assert "word/alt-comments.xml" in zf.namelist()
+        assert "word/comments.xml" not in zf.namelist()
+
+
+def test_inserted_paragraph_strips_sectpr_and_orders_ppr(tmp_path: Path):
+    src = tmp_path / "sect.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>"
+        "<w:p><w:pPr><w:jc w:val=\"left\"/><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr></w:pPr>"
+        "<w:r><w:t>第一段含分节符。</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>尾段。</w:t></w:r></w:p>"
+        "</w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    rev_md = tmp_path / "sect_rev.md"
+    rev_md.write_text("第一段含分节符。\n\n新插段落。\n\n尾段。", encoding="utf-8")
+    out = tmp_path / "sect_out.docx"
+    rep = tc.generate_redline_from_text(src, rev_md, out)
+    assert rep["verification"]["status"] == "ok"
+    with zipfile.ZipFile(out, "r") as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    paras = root.findall(f".//{W}body/{W}p")
+    assert len(paras) == 3
+    # Inserted paragraph (index 1) must NOT carry cloned w:sectPr
+    assert paras[1].find(f"{W}pPr/{W}sectPr") is None
+    assert paras[0].find(f"{W}pPr/{W}sectPr") is not None
+
+    # Deleting paragraph 0 (which has w:sectPr) must place w:rPr BEFORE w:sectPr
+    del_out = tmp_path / "sect_del.docx"
+    rep_del = tc.generate_redline_from_edits(
+        src, [{"paragraph_index": 0, "revised_text": None}], del_out
+    )
+    assert rep_del["verification"]["status"] == "ok"
+    with zipfile.ZipFile(del_out, "r") as zf:
+        del_root = etree.fromstring(zf.read("word/document.xml"))
+    ppr0 = del_root.find(f".//{W}body/{W}p/{W}pPr")
+    tags = [c.tag for c in ppr0]
+    assert tags.index(f"{W}rPr") < tags.index(f"{W}sectPr")
+
+
+def test_partial_status_when_alignment_skips_preexisting_tracked_paragraph(tmp_path: Path):
+    src = _make_sample_docx(tmp_path / "p.docx", ["第一段不变。", "第二段原文。"])
+    step1 = tmp_path / "step1.docx"
+    tc.generate_redline_from_edits(
+        src, [{"paragraph_index": 1, "revised_text": "第二段已有修订。"}], step1
+    )
+    rev_md = tmp_path / "rev.md"
+    rev_md.write_text("第一段改后。\n\n第二段目标改稿。", encoding="utf-8")
+    step2 = tmp_path / "step2.docx"
+    rep = tc.generate_redline_from_text(step1, rev_md, step2)
+    assert rep["skipped_paragraphs"]
+    assert rep["verification"]["accept_matches_revised_input"] is False
+    assert rep["verification"]["status"] == "partial"
+
+
+def test_semantic_cleanup_preserves_bold_protected_modal_word(tmp_path: Path):
+    src = tmp_path / "styled.docx"
+    doc = Document()
+    p = doc.add_paragraph()
+    p.add_run("在当前背景下甲方")
+    r_modal = p.add_run("不得")
+    r_modal.bold = True
+    p.add_run("以任何极端理由拖延付款。")
+    doc.save(src)
+
+    out = tmp_path / "styled_out.docx"
+    rep = tc.generate_redline_from_edits(
+        src,
+        [{"paragraph_index": 0, "revised_text": "甲方不得逾期付款。"}],
+        out,
+        semantic_cleanup=True,
+    )
+    assert rep["verification"]["status"] == "ok"
+    with zipfile.ZipFile(out, "r") as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    # Unchanged bold run "不得" must remain outside w:del/w:ins with bold formatting intact
+    bold_runs = [
+        "".join(r.itertext())
+        for r in root.findall(f".//{W}body/{W}p/{W}r")
+        if r.find(f"{W}rPr/{W}b") is not None
+    ]
+    assert any("不得" in txt for txt in bold_runs)
+
+
+def test_io_path_collisions_and_cli_controlled_errors(tmp_path: Path, monkeypatch):
+    src = _make_sample_docx(tmp_path / "src.docx", ["原稿。"])
+    out = tmp_path / "out.docx"
+    with pytest.raises(tc.TrackChangesError):
+        tc.generate_redline_from_edits(
+            src, [{"paragraph_index": 0, "revised_text": "改稿。"}], out, clean_output_docx=out
+        )
+    edits_json = tmp_path / "edits.json"
+    edits_json.write_text('[{"paragraph_index": 0, "revised_text": "改稿。"}]', encoding="utf-8")
+    assert (
+        tc.main([str(src), "--edits-json", str(edits_json), "-o", str(out), "--verify-json", str(src)])
+        == 2
+    )
+    assert (
+        tc.main([str(src), "--edits-json", str(edits_json), "-o", str(out), "--verify-json", str(out)])
+        == 2
+    )
+
+    # Malformed ZIP in CLI dump mode exits cleanly with code 2
+    broken = tmp_path / "broken.docx"
+    broken.write_bytes(b"corrupt")
+    assert tc.main([str(broken), "--dump-paragraphs", str(tmp_path / "dump.json")]) == 2
+
+    # Bounded XML size check
+    monkeypatch.setattr(tc, "MAX_DOCX_XML_BYTES", 64)
+    with pytest.raises(tc.TrackChangesError):
+        tc.dump_paragraphs_json(src)
+
+
+def test_long_paragraph_middle_edit_trimmed_before_diff_budget():
+    prefix = "甲" * 900
+    suffix = "乙" * 900
+    ops = tc._compute_bounded_opcodes(prefix + "旧表述" + suffix, prefix + "新表述" + suffix)
+    # Must keep prefix & suffix equal rather than whole-paragraph replace
+    assert ops[0][0] == "equal" and ops[0][2] - ops[0][1] >= 900
+    assert ops[-1][0] == "equal" and ops[-1][2] - ops[-1][1] >= 900

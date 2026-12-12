@@ -4,8 +4,12 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import zipfile
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "skills" / "legal-writing-deai"
@@ -25,15 +29,24 @@ ORIGINAL_SEVEN_RULES = [
     "先输出修改后的完整文书，再列出可能影响法律含义的修改。",
 ]
 
+# Generic privacy & local-path patterns (no hardcoded personal names or usernames)
 FORBIDDEN_PRIVATE_PATTERNS = [
-    re.compile(r"C:\\Users\\zhusi", re.I),
-    re.compile(r"/Users/zsh", re.I),
-    re.compile(r"~/.claude/legal-ops"),
-    re.compile(r"~/.dsh/scripts"),
-    re.compile(r"浙江天冉"),
-    re.compile(r"\b1[3-9]\d{9}\b"),
-    re.compile(r"\b\d{17}[\dXx]\b"),
+    re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"'<>]+", re.I),
+    re.compile(r"/Users/[^/\s\"'<>]+"),
+    re.compile(r"/home/[^/\s\"'<>]+"),
+    re.compile(r"~/\.(?:claude|dsh)/"),
+    re.compile(r"(?<![0-9])1[3-9]\d{9}(?![0-9])"),
+    re.compile(r"(?<![0-9])[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![0-9A-Za-z])"),
 ]
+
+ALLOWED_AGENT_SKILL_TOP_KEYS = {
+    "name",
+    "description",
+    "license",
+    "allowed-tools",
+    "metadata",
+    "compatibility",
+}
 
 
 def _load_module(name: str, path: Path):
@@ -45,27 +58,49 @@ def _load_module(name: str, path: Path):
     return mod
 
 
+def _tracked_repo_files() -> list[Path]:
+    try:
+        res = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+        )
+        rels = [p for p in res.stdout.decode("utf-8").split("\x00") if p]
+        return [ROOT / r for r in rels if (ROOT / r).is_file()]
+    except Exception:
+        skip_dirs = {".git", "__pycache__", "demo-output", "dist", ".pytest_cache"}
+        return [
+            p
+            for p in ROOT.rglob("*")
+            if p.is_file() and not any(part in skip_dirs for part in p.parts)
+        ]
+
+
 def test_skill_preserves_original_seven_rules_verbatim():
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     for line in ORIGINAL_SEVEN_RULES:
         assert line in text, f"Missing verbatim core rule: {line}"
 
 
-def test_skill_frontmatter_is_skillhub_and_agentskills_compatible():
-    """Verify SkillHub CLI's no-PyYAML single-line frontmatter contract."""
+def test_skill_frontmatter_is_agentskills_spec_compliant():
+    """SKILL.md itself stays strictly within Agent Skills allowed top-level frontmatter keys."""
     pack = _load_module("pack_skill_fm", PACK_SCRIPT)
-    fm = pack.parse_skill_frontmatter((SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"))
-    assert fm["name"] == "legal-writing-deai"
-    assert fm["slug"] == "legal-writing-deai"
-    assert re.match(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", fm["slug"])
-    assert re.match(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", fm["version"])
-    assert fm["version"] == pack.project_version(ROOT)
-    assert fm.get("displayName"), "SkillHub requires displayName"
-    assert fm.get("summary"), "SkillHub summary should be populated"
-    assert fm.get("description") and fm["description"] not in (">-", "|", ">", "|-")
-    assert len(fm["description"]) >= 40
-    assert fm.get("tags", "").startswith("[") and fm.get("tags", "").endswith("]")
-    assert fm.get("license") == "Apache-2.0"
+    top, meta, _ = pack.parse_skill_document((SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"))
+    assert set(top).issubset(ALLOWED_AGENT_SKILL_TOP_KEYS), f"Unexpected top keys: {set(top) - ALLOWED_AGENT_SKILL_TOP_KEYS}"
+    assert top["name"] == "legal-writing-deai"
+    assert top.get("license") == "Apache-2.0"
+    assert top.get("description") and top["description"] not in (">-", "|", ">", "|-")
+    assert 40 <= len(top["description"]) <= 1024
+    assert "<" not in top["description"] and ">" not in top["description"]
+
+    assert meta["slug"] == "legal-writing-deai"
+    assert re.match(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", meta["slug"])
+    assert re.match(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", meta["version"])
+    assert meta["version"] == pack.project_version(ROOT)
+    assert meta.get("displayName")
+    assert meta.get("summary")
+    assert meta.get("tags")
 
 
 def test_skill_markdown_relative_links_exist():
@@ -74,8 +109,10 @@ def test_skill_markdown_relative_links_exist():
         assert (SKILL_DIR / target).is_file(), f"Broken skill link: {target}"
 
 
-def test_genres_json_has_twelve_complete_genres():
+def test_genres_json_has_twelve_complete_genres_and_matching_version():
+    pack = _load_module("pack_skill_gv", PACK_SCRIPT)
     data = json.loads((SKILL_DIR / "references" / "genres.json").read_text(encoding="utf-8"))
+    assert data["version"] == pack.project_version(ROOT)
     genres = data["genres"]
     assert len(genres) == 12
     codes = [g["code"] for g in genres]
@@ -94,6 +131,7 @@ def test_export_prompts_single_source_and_standalone_sync():
     assert len(payload["presetOptions"]) == 12
     assert "法定模态词" in payload["systemPrompt"]
     assert "加粗小标题" in payload["systemPrompt"]
+    assert "轻改" in payload["placeholder"] and "精简" in payload["placeholder"]
 
     ts_code = exp.render_toolbox_ts(payload)
     assert "id: 'de-ai-polish'" in ts_code
@@ -101,40 +139,45 @@ def test_export_prompts_single_source_and_standalone_sync():
     assert "systemPrompt: `" in ts_code
 
     rendered_web = exp.render_web_prompt(genres)
-    committed_web = (ROOT / "prompts" / "standalone-web-prompt.md").read_text(encoding="utf-8")
-    assert rendered_web == committed_web, "prompts/standalone-web-prompt.md is out of sync with export_prompts.py"
+    committed_web = (ROOT / "prompts" / "standalone-web-prompt.md").read_text(encoding="utf-8", newline="")
+    assert rendered_web == committed_web, "prompts/standalone-web-prompt.md is out of sync or has CRLF"
 
 
-def test_standalone_html_in_sync_and_zero_external_cdn():
+def test_standalone_html_in_sync_lf_only_and_zero_external_cdn():
     builder = _load_module("build_web_tool", BUILD_WEB_SCRIPT)
     expected = builder.render_standalone_html()
-    docs_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
-    asset_html = (SKILL_DIR / "assets" / "legal-writing-deai.html").read_text(encoding="utf-8")
-    assert docs_html == expected, "docs/index.html is out of sync with build_web_tool.py"
-    assert asset_html == expected, "assets/legal-writing-deai.html is out of sync with build_web_tool.py"
-    # Guard zero external CDN runtime dependencies
+    assert "\r\n" not in expected
+    docs_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8", newline="")
+    asset_html = (SKILL_DIR / "assets" / "legal-writing-deai.html").read_text(encoding="utf-8", newline="")
+    assert docs_html == expected, "docs/index.html is out of sync or has non-LF line endings"
+    assert asset_html == expected, "assets/legal-writing-deai.html is out of sync or has non-LF line endings"
     assert not re.search(r"<script[^>]+src=", expected, re.I)
     assert not re.search(r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']https?://', expected, re.I)
     assert "window.__DEAI_BUNDLE__" in expected
     assert "buildLegalDocxBlob" in expected
 
 
-def test_public_repo_privacy_guard():
+def test_public_repo_privacy_guard_tracked_text_and_docx():
     scan_exts = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".html"}
-    skip_dirs = {".git", "__pycache__", "demo-output", "dist", ".pytest_cache"}
-    for path in ROOT.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in scan_exts:
-            continue
-        if any(part in skip_dirs for part in path.parts):
-            continue
+    for path in _tracked_repo_files():
         if path.resolve() == Path(__file__).resolve():
             continue
-        content = path.read_text(encoding="utf-8")
-        for pat in FORBIDDEN_PRIVATE_PATTERNS:
-            assert not pat.search(content), f"Privacy/private-path leak ({pat.pattern}) in {path}"
+        suffix = path.suffix.lower()
+        if suffix in scan_exts:
+            content = path.read_text(encoding="utf-8")
+            for pat in FORBIDDEN_PRIVATE_PATTERNS:
+                assert not pat.search(content), f"Privacy/private-path leak ({pat.pattern}) in {path}"
+        elif suffix == ".docx":
+            with zipfile.ZipFile(path, "r") as zf:
+                for name in zf.namelist():
+                    if name.endswith((".xml", ".rels")):
+                        xml_txt = zf.read(name).decode("utf-8", errors="ignore")
+                        assert 'TargetMode="External"' not in xml_txt, f"External rel in {path}:{name}"
+                        for pat in FORBIDDEN_PRIVATE_PATTERNS:
+                            assert not pat.search(xml_txt), f"Privacy leak in {path}:{name}"
 
 
-def test_pack_skill_reproducible_and_skillhub_zip(tmp_path: Path):
+def test_pack_skill_reproducible_skillhub_frontmatter_and_evals_parent_path(tmp_path: Path):
     mod = _load_module("pack_skill", PACK_SCRIPT)
     out1 = tmp_path / "run1"
     out2 = tmp_path / "run2"
@@ -148,17 +191,54 @@ def test_pack_skill_reproducible_and_skillhub_zip(tmp_path: Path):
     skill_zip = out1 / "legal-writing-deai.skill"
     skillhub_zip = out1 / "legal-writing-deai-skillhub.zip"
     assert skillhub_zip.stat().st_size < 10 * 1024 * 1024
+    assert b"\r\n" not in (out1 / "SHA256SUMS.txt").read_bytes()
 
+    # Standard .skill preserves pure Agent Skills SKILL.md
     with zipfile.ZipFile(skill_zip, "r") as zf:
         names = set(zf.namelist())
+        skill_md_in_dot_skill = zf.read("legal-writing-deai/SKILL.md").decode("utf-8")
     assert "legal-writing-deai/SKILL.md" in names
     assert "legal-writing-deai/assets/legal-writing-deai.html" in names
     assert "legal-writing-deai/references/genres.json" in names
     assert "legal-writing-deai/scripts/export_prompts.py" in names
     assert all("/evals/" not in n for n in names)
+    top_std, _, _ = mod.parse_skill_document(skill_md_in_dot_skill)
+    assert set(top_std).issubset(ALLOWED_AGENT_SKILL_TOP_KEYS)
 
+    # SkillHub ZIP synthesizes single-line top-level frontmatter required by SkillHub CLI
     with zipfile.ZipFile(skillhub_zip, "r") as zf:
         sh_names = set(zf.namelist())
+        sh_md = zf.read("SKILL.md").decode("utf-8")
     assert "SKILL.md" in sh_names
     assert "assets/legal-writing-deai.html" in sh_names
     assert "scripts/verify_deai.py" in sh_names
+    assert "\r\n" not in sh_md
+    top_sh, _, _ = mod.parse_skill_document(sh_md)
+    assert top_sh["slug"] == "legal-writing-deai"
+    assert top_sh["displayName"]
+    assert top_sh["version"] == mod.project_version(ROOT)
+    assert top_sh["summary"]
+    assert top_sh["tags"].startswith("[") and top_sh["tags"].endswith("]")
+
+    # Regression for P1-16: checking out under an ancestor directory named `evals/` must NOT drop runtime files!
+    evals_repo = tmp_path / "evals" / "repo"
+    shutil.copytree(SKILL_DIR, evals_repo / "skills" / "legal-writing-deai")
+    for fn in ("pyproject.toml", "CHANGELOG.md"):
+        shutil.copy2(ROOT / fn, evals_repo / fn)
+    shutil.copytree(ROOT / ".codex-plugin", evals_repo / ".codex-plugin")
+    (evals_repo / "docs").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "docs" / "index.html", evals_repo / "docs" / "index.html")
+    evals_out = tmp_path / "evals_out"
+    mod.pack_skills(evals_repo, evals_out)
+    with zipfile.ZipFile(evals_out / "legal-writing-deai.skill", "r") as zf:
+        ev_names = set(zf.namelist())
+    assert "legal-writing-deai/scripts/verify_deai.py" in ev_names
+    assert "legal-writing-deai/references/genres.json" in ev_names
+    assert "legal-writing-deai/assets/legal-writing-deai.html" in ev_names
+    assert all("/evals/" not in n for n in ev_names)
+
+    # Regression for P1-15: CRLF inside skill text files is refused
+    crlf_file = evals_repo / "skills" / "legal-writing-deai" / "references" / "genres.md"
+    crlf_file.write_bytes(crlf_file.read_bytes().replace(b"\n", b"\r\n"))
+    with pytest.raises(mod.PackError, match="CRLF"):
+        mod.pack_skills(evals_repo, tmp_path / "crlf_out")

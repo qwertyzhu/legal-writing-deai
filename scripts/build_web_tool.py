@@ -54,8 +54,8 @@ def render_standalone_html() -> str:
     version = _project_version()
     exp = _load_export_module()
     genres_data = json.loads(GENRES_JSON.read_text(encoding="utf-8"))
-    demo_draft = (ROOT / "examples" / "civil-brief-ai-draft.md").read_text(encoding="utf-8").strip()
-    demo_revised = (ROOT / "examples" / "civil-brief-revised.md").read_text(encoding="utf-8").strip()
+    demo_draft = (ROOT / "examples" / "civil-brief-ai-draft.md").read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
+    demo_revised = (ROOT / "examples" / "civil-brief-revised.md").read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").strip()
 
     bundle = {
         "version": version,
@@ -69,7 +69,7 @@ def render_standalone_html() -> str:
     json_blob = json.dumps(bundle, ensure_ascii=False).replace("</script>", "<\\/script>")
     inject_js = f"window.__DEAI_BUNDLE__ = {json_blob};"
 
-    tpl = TEMPLATE.read_text(encoding="utf-8")
+    tpl = TEMPLATE.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if "/*__INJECT_DATA__*/" not in tpl:
         raise RuntimeError("web/template.html is missing /*__INJECT_DATA__*/ placeholder")
     return tpl.replace("__VERSION__", version).replace("/*__INJECT_DATA__*/", inject_js)
@@ -80,7 +80,7 @@ def build_web_tool(outputs: list[Path] | None = None) -> list[Path]:
     targets = outputs or [DOCS_HTML, ASSET_HTML]
     for path in targets:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(html, encoding="utf-8")
+        path.write_text(html, encoding="utf-8", newline="\n")
     return targets
 
 
@@ -91,8 +91,8 @@ def main() -> int:
     expected = render_standalone_html()
     if args.check:
         for path in (DOCS_HTML, ASSET_HTML):
-            if not path.is_file() or path.read_text(encoding="utf-8") != expected:
-                print(f"OUT OF SYNC: {path}", file=sys.stderr)
+            if not path.is_file() or path.read_text(encoding="utf-8", newline="") != expected:
+                print(f"OUT OF SYNC (or non-LF line endings): {path}", file=sys.stderr)
                 return 1
         print("Standalone HTML outputs are in sync.")
         return 0

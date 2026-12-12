@@ -2,28 +2,13 @@
 """Deterministic pre-edit audit & post-edit verification gate for Chinese legal De-AI.
 
 Zero third-party dependencies (Python 3.10+ stdlib only). Supports `.txt`, `.md`,
-and `.docx` inputs (reading `.docx` via stdlib `zipfile` + `xml.etree.ElementTree`).
-
-Modes:
-  1. Pre-edit audit (`--audit-only draft.docx`):
-     Scans a draft before editing, locates AI-ism fingerprints with line numbers,
-     and extracts all Step-0 locked sensitive elements (placeholders, case numbers,
-     statutes, evidence IDs, dates, amounts, titles in 《...》, durations, quotes,
-     procedural phrases, modal verbs).
-  2. Post-edit comparison (`verify_deai.py original revised`):
-     Runs 12 deterministic conservation & quality checks:
-       - FAIL: placeholders, case numbers, statutory/judicial doc numbers, evidence IDs,
-               dates, monetary figures & uppercase RMB, ratios, book/contract/law titles
-               《...》, verbatim direct quotes, newly introduced lazy omissions.
-       - WARN: statute numeral style shifts, numeric/Chinese durations, legal modal verbs
-               (应当/必须/不得/禁止/可以/有权), proof-standard/liability terms, negation
-               limiters & exception clauses (除……外/除非), procedural structure phrases,
-               abbreviated statutory terms, AI-ism residue & cleanup rate, length ratio.
+and `.docx` inputs (reading `.docx` via bounded stdlib `zipfile` + `xml.etree.ElementTree`).
 
 Exit codes:
   0 = PASS (or WARN when `--strict` is not set; `--audit-only` always returns 0)
   1 = WARN (only with `--strict`)
-  2 = FAIL (must fix or explicitly confirm before delivery)
+  2 = FAIL (substantive/factual mismatch — must fix or confirm before delivery)
+  3 = INPUT/IO ERROR (malformed ZIP/XML, size budget exceeded, path collision, etc.)
 """
 
 from __future__ import annotations
@@ -32,17 +17,50 @@ import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass
 import json
+import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
+# Bounded resource limits for local DOCX reading (overrideable in tests)
+MAX_DOCX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_DOCX_ENTRIES = 2000
+MAX_DOCX_XML_BYTES = 25 * 1024 * 1024
+MAX_XML_DEPTH = 512
+
+
+class DeaiInputError(ValueError):
+    """Controlled error raised on malformed inputs, budget limits, or unsafe paths."""
+
+
 # ---------------------------------------------------------------------------
-# Entity & legal element patterns
+# Normalization (full-width ASCII digits/letters/percent/dash -> half-width;
+# preserves Chinese punctuation like （）《》“”！ so punctuation checks stay accurate)
+# ---------------------------------------------------------------------------
+
+_FW_TRANS = str.maketrans(
+    "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ％－．／",
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz%-./",
+)
+
+
+def normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def normalize_fw_alnum(text: str) -> str:
+    """Normalize full-width digits/ASCII letters/percent/dash while keeping Chinese punctuation."""
+    return normalize_newlines(text).translate(_FW_TRANS)
+
+
+# ---------------------------------------------------------------------------
+# Entity & legal element patterns (explicit non-ASCII-alnum boundaries for CJK parity)
 # ---------------------------------------------------------------------------
 
 RE_PLACEHOLDER_BRACKET = re.compile(
@@ -79,19 +97,22 @@ RE_VOLUME_PAGE = re.compile(
 RE_NOTARY_NO = re.compile(
     r"[（(]\d{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第\d+号"
 )
-RE_HASH = re.compile(r"\b[a-fA-F0-9]{32,64}\b")
+RE_HASH = re.compile(r"(?<![A-Za-z0-9])[a-fA-F0-9]{32,64}(?![A-Za-z0-9])")
 
 RE_DATE_CN = re.compile(r"\d{4}年\d{1,2}月(?:\d{1,2}日)?")
-RE_DATE_CN_WORDS = re.compile(r"[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?")
-RE_DATE_ISO = re.compile(r"\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b")
+RE_DATE_CN_WORDS = re.compile(
+    r"[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?"
+)
+RE_DATE_ISO = re.compile(r"(?<![A-Za-z0-9])\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?![A-Za-z0-9])")
 
 RE_MONEY_NUM = re.compile(
     r"(?:(?:人民币|美元|港币|欧元|￥|¥)\s*)?"
     r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"\s*(?:万元|亿元|元|万(?![分之]))"
 )
+# Matches 人民币壹佰元整, 壹佰元整, 伍拾万元整 (>=2 uppercase numeral chars + currency/整 unit)
 RE_MONEY_UPPER = re.compile(
-    r"(?:人民币)?[壹贰叁肆伍陆柒捌玖拾佰仟万亿零整正]{3,}[元圆角分整正]*"
+    r"(?:人民币)?[壹贰叁肆伍陆柒捌玖拾佰仟万亿零]{2,}[元圆角分整正]+"
 )
 RE_RATIO = re.compile(
     r"(?:\d+(?:\.\d+)?%|(?:万分之|千分之|百分之)[零一二三四五六七八九十百千万点0-9.]+|"
@@ -116,7 +137,10 @@ LAZY_OMISSION_PATTERNS = [
 ]
 
 AI_RESIDUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("时代背景开头", re.compile(r"(?:随着[^，。；\n]{1,18}的(?:不断|日益)?(?:发展|普及)|在当前[^，。；\n]{0,18}背景下|(?:^|[，。；\n])近年来[，,])")),
+    (
+        "时代背景开头",
+        re.compile(r"(?:随着[^，。；\n]{1,18}的(?:不断|日益)?(?:发展|普及)|在当前[^，。；\n]{0,18}背景下|(?:^|[，。；\n])近年来[，,])"),
+    ),
     ("报告元话语", re.compile(r"(?:本文将|笔者拟从|下面分述如下|以下将逐一剖析|本部分旨在探讨|拟从[^，。；\n]{2,20}展开)")),
     ("伪权威空背书", re.compile(r"(?:司法实践通说|最高人民法院相关指导精神|业内普遍共识|法学界公认|彰显了司法公正|维护社会公平正义)")),
     ("空应酬语", re.compile(r"(?:众所周知|值得一提的是|不可否认的是|换言之)")),
@@ -230,42 +254,123 @@ class Issue:
 
 
 # ---------------------------------------------------------------------------
-# Readers & normalization helpers
+# Bounded readers, path guards, & atomic writer
 # ---------------------------------------------------------------------------
 
 
+def _paths_collide(a: Path, b: Path) -> bool:
+    if a.resolve() == b.resolve():
+        return True
+    try:
+        if a.exists() and b.exists() and os.path.samefile(a, b):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _ensure_safe_output_path(out_path: Path, protected_inputs: list[Path]) -> None:
+    for inp in protected_inputs:
+        if _paths_collide(out_path, inp):
+            raise DeaiInputError(f"Refusing to overwrite input path with output: {out_path}")
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member_name: str, cap: int) -> bytes:
+    try:
+        info = zf.getinfo(member_name)
+    except KeyError as exc:
+        raise DeaiInputError(f"DOCX archive is missing required part: {member_name}") from exc
+    if info.file_size > cap:
+        raise DeaiInputError(
+            f"DOCX part {member_name} declared size ({info.file_size} bytes) exceeds limit ({cap} bytes)"
+        )
+    with zf.open(info, "r") as stream:
+        data = stream.read(cap + 1)
+    if len(data) > cap:
+        raise DeaiInputError(f"DOCX part {member_name} uncompressed output exceeds limit ({cap} bytes)")
+    return data
+
+
 def read_text_file(path: Path) -> str:
+    if not path.is_file():
+        raise DeaiInputError(f"Input file not found: {path}")
     if path.suffix.lower() == ".docx":
         return extract_docx_text(path)
-    return path.read_text(encoding="utf-8-sig")
+    try:
+        return normalize_newlines(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DeaiInputError(f"Failed to read text file {path}: {exc}") from exc
 
 
 def extract_docx_text(path: Path) -> str:
-    """Extract paragraph text from a .docx using stdlib only (accepting current/inserted text)."""
-    with zipfile.ZipFile(path, "r") as zf:
-        xml_bytes = zf.read("word/document.xml")
-    root = ET.fromstring(xml_bytes)
+    """Extract paragraph text from a .docx using bounded stdlib ZIP + iterative XML walk."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise DeaiInputError(f"Cannot stat DOCX file {path}: {exc}") from exc
+    if size > MAX_DOCX_ARCHIVE_BYTES:
+        raise DeaiInputError(
+            f"DOCX archive {path} ({size} bytes) exceeds size limit ({MAX_DOCX_ARCHIVE_BYTES} bytes)"
+        )
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_DOCX_ENTRIES:
+                raise DeaiInputError(
+                    f"DOCX archive {path} has {len(infos)} entries, exceeding limit ({MAX_DOCX_ENTRIES})"
+                )
+            xml_bytes = _read_zip_member_bounded(zf, "word/document.xml", MAX_DOCX_XML_BYTES)
+    except DeaiInputError:
+        raise
+    except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
+        raise DeaiInputError(f"Invalid or unreadable DOCX archive {path}: {exc}") from exc
+
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise DeaiInputError(f"Malformed word/document.xml in {path}: {exc}") from exc
+
+    if root.tag != f"{W_NS}document" or root.find(f"{W_NS}body") is None:
+        raise DeaiInputError(f"Invalid WordprocessingML structure in {path} (missing w:document/w:body)")
+
     paragraphs: list[str] = []
-
-    def walk_paragraph(elem: ET.Element, buf: list[str]) -> None:
-        tag = elem.tag
-        if tag == f"{W_NS}del":
-            return
-        if tag == f"{W_NS}t" and elem.text:
-            buf.append(elem.text)
-            return
-        if tag == f"{W_NS}tab":
-            buf.append("\t")
-            return
-        if tag == f"{W_NS}br":
-            buf.append("\n")
-            return
-        for child in elem:
-            walk_paragraph(child, buf)
-
     for p in root.iter(f"{W_NS}p"):
         buf: list[str] = []
-        walk_paragraph(p, buf)
+        # Explicit iterative DFS stack to avoid Python recursion limit on hostile deep XML
+        stack: list[tuple[ET.Element, int]] = [(p, 0)]
+        while stack:
+            elem, depth = stack.pop()
+            if depth > MAX_XML_DEPTH:
+                raise DeaiInputError(f"XML nesting depth exceeded limit ({MAX_XML_DEPTH}) in {path}")
+            tag = elem.tag
+            if tag == f"{W_NS}del":
+                continue
+            if tag == f"{W_NS}t":
+                if elem.text:
+                    buf.append(elem.text)
+                continue
+            if tag == f"{W_NS}tab":
+                buf.append("\t")
+                continue
+            if tag in (f"{W_NS}br", f"{W_NS}cr"):
+                buf.append("\n")
+                continue
+            children = list(elem)
+            for child in reversed(children):
+                stack.append((child, depth + 1))
         text = "".join(buf)
         if text.strip():
             paragraphs.append(text)
@@ -274,6 +379,7 @@ def extract_docx_text(path: Path) -> str:
 
 def extract_first_section(text: str) -> str:
     """If text follows the skill's 3-part delivery format, isolate Part 1 (revised document)."""
+    text = normalize_newlines(text)
     part1 = re.search(
         r"(?m)^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n",
         text,
@@ -372,7 +478,7 @@ def _strip_direct_quotes(text: str) -> str:
 
 def extract_durations(text: str) -> dict[tuple[int, str], str]:
     """Extract numeric and Chinese durations after masking dates; map (value, unit) -> raw."""
-    masked = _mask_dates(text)
+    masked = _mask_dates(normalize_fw_alnum(text))
     unit_map = {"天": "日", "个工作日": "工作日", "周年": "年"}
     result: dict[tuple[int, str], str] = {}
     for pat in (RE_DURATION_NUM, RE_DURATION_CN):
@@ -387,12 +493,14 @@ def extract_durations(text: str) -> dict[tuple[int, str], str]:
 
 
 def extract_placeholders(text: str) -> Counter[str]:
-    found = RE_PLACEHOLDER_BRACKET.findall(text) + RE_PLACEHOLDER_BRACE.findall(text)
+    norm = normalize_fw_alnum(text)
+    found = RE_PLACEHOLDER_BRACKET.findall(norm) + RE_PLACEHOLDER_BRACE.findall(norm)
     return Counter(found)
 
 
 def extract_substantive_quotes(text: str) -> list[tuple[str, str]]:
     """Return list of (open_quote+body+close_quote, body) excluding short alias definitions."""
+    text = normalize_newlines(text)
     quotes: list[tuple[str, str]] = []
     for pat, left, right in ((RE_DIRECT_QUOTE, "“", "”"), (RE_DIRECT_QUOTE_CORNER, "「", "」")):
         for m in pat.finditer(text):
@@ -415,6 +523,7 @@ def scan_ai_fingerprints(
     extra_ai_words: list[str] | None = None,
 ) -> list[dict]:
     """Scan text (excluding verbatim quotes) for AI-ism fingerprints with line locations."""
+    text = normalize_newlines(text)
     allowed = allow_terms or set()
     hits: list[dict] = []
     lines = text.splitlines()
@@ -428,7 +537,6 @@ def scan_ai_fingerprints(
     for label, pat in patterns:
         matched_entries: list[str] = []
         for lineno, raw_line in enumerate(lines, 1):
-            # Ignore content inside verbatim quotes when scanning AI residue
             check_line = _strip_direct_quotes(raw_line)
             for m in pat.finditer(check_line):
                 snippet = m.group(0).strip()
@@ -444,19 +552,11 @@ def scan_ai_fingerprints(
                 }
             )
 
-    # Structural check: symmetric layer headings (e.g. 事实层面 + 法律层面)
     clean_full = _strip_direct_quotes(text)
     found_layers = [t for t in SYMMETRIC_LAYER_TERMS if t in clean_full and t not in allowed]
     if len(found_layers) >= 2:
-        hits.append(
-            {
-                "label": "对称层面排比腔",
-                "count": len(found_layers),
-                "samples": found_layers,
-            }
-        )
+        hits.append({"label": "对称层面排比腔", "count": len(found_layers), "samples": found_layers})
 
-    # Structural check: stacked mechanical transition words in one paragraph
     stacked_paras: list[str] = []
     for lineno, raw_line in enumerate(lines, 1):
         check_line = _strip_direct_quotes(raw_line)
@@ -464,28 +564,15 @@ def scan_ai_fingerprints(
         if len(present) >= 3:
             stacked_paras.append(f"L{lineno}:{'+'.join(present[:4])}")
     if stacked_paras:
-        hits.append(
-            {
-                "label": "连环过渡词堆砌",
-                "count": len(stacked_paras),
-                "samples": stacked_paras[:5],
-            }
-        )
+        hits.append({"label": "连环过渡词堆砌", "count": len(stacked_paras), "samples": stacked_paras[:5]})
 
-    # Punctuation hygiene: half-width parentheses around Chinese legal notes
     hw_matches: list[str] = []
     for lineno, raw_line in enumerate(lines, 1):
         check_line = _strip_direct_quotes(raw_line)
         for m in RE_HALFWIDTH_EVIDENCE_PAREN.finditer(check_line):
             hw_matches.append(f"L{lineno}:{m.group(0)}")
     if hw_matches:
-        hits.append(
-            {
-                "label": "半角括号混排",
-                "count": len(hw_matches),
-                "samples": hw_matches[:5],
-            }
-        )
+        hits.append({"label": "半角括号混排", "count": len(hw_matches), "samples": hw_matches[:5]})
 
     return hits
 
@@ -502,42 +589,44 @@ def audit_draft(
     extra_ai_words: list[str] | None = None,
 ) -> dict:
     """Pre-edit Step-0 scanner: returns AI fingerprints + locked sensitive elements."""
-    ai_hits = scan_ai_fingerprints(text, allow_terms=allow_terms, extra_ai_words=extra_ai_words)
+    raw = normalize_newlines(text)
+    norm = normalize_fw_alnum(raw)
+    ai_hits = scan_ai_fingerprints(raw, allow_terms=allow_terms, extra_ai_words=extra_ai_words)
     total_ai = sum(h["count"] for h in ai_hits)
-    cases = sorted(set(RE_CASE_NO.findall(text)))
-    jdocs = sorted(set(RE_JUDICIAL_DOC_NO.findall(text)) - set(cases))
-    titles = sorted(set(RE_BOOK_TITLE.findall(text)))
+    cases = sorted(set(RE_CASE_NO.findall(norm)))
+    jdocs = sorted(set(RE_JUDICIAL_DOC_NO.findall(norm)) - set(cases))
+    titles = sorted(set(RE_BOOK_TITLE.findall(raw)))
     ev_ids = sorted(
-        set(RE_EVIDENCE_ID.findall(text))
-        | set(RE_VOLUME_PAGE.findall(text))
-        | set(RE_NOTARY_NO.findall(text))
-        | set(RE_HASH.findall(text))
+        set(RE_EVIDENCE_ID.findall(norm))
+        | set(RE_VOLUME_PAGE.findall(norm))
+        | set(RE_NOTARY_NO.findall(norm))
+        | set(RE_HASH.findall(norm))
     )
-    dates = sorted(set(RE_DATE_CN.findall(text) + RE_DATE_CN_WORDS.findall(text) + RE_DATE_ISO.findall(text)))
-    money = sorted(set(RE_MONEY_NUM.findall(text)))
+    dates = sorted(set(RE_DATE_CN.findall(norm) + RE_DATE_CN_WORDS.findall(norm) + RE_DATE_ISO.findall(norm)))
+    money = sorted(set(RE_MONEY_NUM.findall(norm)))
     upper_money = sorted(
-        {x for x in RE_MONEY_UPPER.findall(text) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
+        {x for x in RE_MONEY_UPPER.findall(raw) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
     )
-    ratios = sorted(set(RE_RATIO.findall(text)))
-    durations = sorted(set(extract_durations(text).values()))
-    quotes = [full for full, _ in extract_substantive_quotes(text)]
-    proc = {p: text.count(p) for p in PROCEDURAL_PHRASES if text.count(p) > 0}
-    modals = {m: text.count(m) for m in LEGAL_MODAL_VERBS if text.count(m) > 0}
-    proof_liab = {t: text.count(t) for t in PROOF_AND_LIABILITY_TERMS if text.count(t) > 0}
+    ratios = sorted(set(RE_RATIO.findall(norm)))
+    durations = sorted(set(extract_durations(norm).values()))
+    quotes = [full for full, _ in extract_substantive_quotes(raw)]
+    proc = {p: raw.count(p) for p in PROCEDURAL_PHRASES if raw.count(p) > 0}
+    modals = {m: raw.count(m) for m in LEGAL_MODAL_VERBS if raw.count(m) > 0}
+    proof_liab = {t: raw.count(t) for t in PROOF_AND_LIABILITY_TERMS if raw.count(t) > 0}
 
     return {
         "mode": "audit_only",
         "summary": {
-            "chars": _compact_len(text),
+            "chars": _compact_len(raw),
             "ai_hit_categories": len(ai_hits),
             "ai_total_hits": total_ai,
         },
         "ai_hits": ai_hits,
         "locked_elements": {
-            "placeholders": sorted(extract_placeholders(text).elements()),
+            "placeholders": sorted(extract_placeholders(norm).elements()),
             "case_numbers": cases,
             "judicial_doc_numbers": jdocs,
-            "statute_articles": sorted(set(RE_STATUTE_ARTICLE.findall(text))),
+            "statute_articles": sorted(set(RE_STATUTE_ARTICLE.findall(norm))),
             "book_titles": [f"《{t}》" for t in titles],
             "evidence_ids": ev_ids,
             "dates": dates,
@@ -593,12 +682,17 @@ def verify_texts(
     allow_terms: set[str] | None = None,
     extra_ai_words: list[str] | None = None,
 ) -> dict:
+    orig_raw = normalize_newlines(original)
+    rev_raw = normalize_newlines(revised)
+    orig_norm = normalize_fw_alnum(orig_raw)
+    rev_norm = normalize_fw_alnum(rev_raw)
+
     issues: list[Issue] = []
     allowed = allow_terms or set()
 
     # 1. Redaction placeholders (FAIL)
-    orig_ph = extract_placeholders(original)
-    rev_ph = extract_placeholders(revised)
+    orig_ph = extract_placeholders(orig_norm)
+    rev_ph = extract_placeholders(rev_norm)
     missing_ph = sorted((orig_ph - rev_ph).elements())
     added_ph = sorted((rev_ph - orig_ph).elements())
     if missing_ph:
@@ -609,8 +703,8 @@ def verify_texts(
         issues.append(Issue("FAIL", "placeholders", "改稿出现了原文不存在的脱敏占位符。", added_ph))
 
     # 2. Case numbers (FAIL)
-    orig_cases = set(RE_CASE_NO.findall(original))
-    rev_cases = set(RE_CASE_NO.findall(revised))
+    orig_cases = set(RE_CASE_NO.findall(orig_norm))
+    rev_cases = set(RE_CASE_NO.findall(rev_norm))
     if orig_cases - rev_cases:
         issues.append(Issue("FAIL", "case_numbers", "改稿丢失或改动了原文案号。", sorted(orig_cases - rev_cases)))
     if rev_cases - orig_cases:
@@ -624,8 +718,8 @@ def verify_texts(
         )
 
     # 3. Statutory citations & judicial doc numbers (FAIL / WARN on numeral style)
-    orig_jdoc = set(RE_JUDICIAL_DOC_NO.findall(original)) - orig_cases
-    rev_jdoc = set(RE_JUDICIAL_DOC_NO.findall(revised)) - rev_cases
+    orig_jdoc = set(RE_JUDICIAL_DOC_NO.findall(orig_norm)) - orig_cases
+    rev_jdoc = set(RE_JUDICIAL_DOC_NO.findall(rev_norm)) - rev_cases
     if orig_jdoc - rev_jdoc:
         issues.append(
             Issue("FAIL", "statute_citations", "改稿丢失或改动了原文司法解释/规范性文件文号。", sorted(orig_jdoc - rev_jdoc))
@@ -635,8 +729,8 @@ def verify_texts(
             Issue("FAIL", "statute_citations", "改稿新增了原文未出现的司法解释/规范性文件文号。", sorted(rev_jdoc - orig_jdoc))
         )
 
-    orig_art_raw = set(RE_STATUTE_ARTICLE.findall(original))
-    rev_art_raw = set(RE_STATUTE_ARTICLE.findall(revised))
+    orig_art_raw = set(RE_STATUTE_ARTICLE.findall(orig_norm))
+    rev_art_raw = set(RE_STATUTE_ARTICLE.findall(rev_norm))
     orig_art_norm = {normalize_statute_citation(x): x for x in orig_art_raw}
     rev_art_norm = {normalize_statute_citation(x): x for x in rev_art_raw}
     if set(orig_art_norm) - set(rev_art_norm):
@@ -668,8 +762,8 @@ def verify_texts(
         )
 
     # 4. Book / contract / work / statute titles 《...》 (FAIL, with WARN for 中华人民共和国 prefix only)
-    orig_titles_raw = set(RE_BOOK_TITLE.findall(original))
-    rev_titles_raw = set(RE_BOOK_TITLE.findall(revised))
+    orig_titles_raw = set(RE_BOOK_TITLE.findall(orig_raw))
+    rev_titles_raw = set(RE_BOOK_TITLE.findall(rev_raw))
     orig_titles_norm = {normalize_book_title(t): t for t in orig_titles_raw}
     rev_titles_norm = {normalize_book_title(t): t for t in rev_titles_raw}
     missing_titles = sorted(set(orig_titles_norm) - set(rev_titles_norm))
@@ -711,8 +805,8 @@ def verify_texts(
             | set(RE_HASH.findall(t))
         )
 
-    orig_ev = collect_ev(original)
-    rev_ev = collect_ev(revised)
+    orig_ev = collect_ev(orig_norm)
+    rev_ev = collect_ev(rev_norm)
     if orig_ev - rev_ev:
         issues.append(
             Issue("FAIL", "evidence_ids", "改稿丢失或改动了原文证据编号、卷宗页码、公证书号或哈希值。", sorted(orig_ev - rev_ev))
@@ -725,11 +819,11 @@ def verify_texts(
     # 6. Key numbers: dates, money, uppercase RMB, ratios (FAIL); durations (WARN)
     orig_dates = {
         normalize_date(x): x
-        for x in RE_DATE_CN.findall(original) + RE_DATE_CN_WORDS.findall(original) + RE_DATE_ISO.findall(original)
+        for x in RE_DATE_CN.findall(orig_norm) + RE_DATE_CN_WORDS.findall(orig_norm) + RE_DATE_ISO.findall(orig_norm)
     }
     rev_dates = {
         normalize_date(x): x
-        for x in RE_DATE_CN.findall(revised) + RE_DATE_CN_WORDS.findall(revised) + RE_DATE_ISO.findall(revised)
+        for x in RE_DATE_CN.findall(rev_norm) + RE_DATE_CN_WORDS.findall(rev_norm) + RE_DATE_ISO.findall(rev_norm)
     }
     if set(orig_dates) - set(rev_dates):
         issues.append(
@@ -740,8 +834,8 @@ def verify_texts(
             Issue("FAIL", "dates", "改稿新增了原文未出现的日期（请确认是否存在编造）。", [rev_dates[k] for k in sorted(set(rev_dates) - set(orig_dates))])
         )
 
-    orig_money = {normalize_money(x): x for x in RE_MONEY_NUM.findall(original)}
-    rev_money = {normalize_money(x): x for x in RE_MONEY_NUM.findall(revised)}
+    orig_money = {normalize_money(x): x for x in RE_MONEY_NUM.findall(orig_norm)}
+    rev_money = {normalize_money(x): x for x in RE_MONEY_NUM.findall(rev_norm)}
     if set(orig_money) - set(rev_money):
         issues.append(
             Issue(
@@ -761,23 +855,23 @@ def verify_texts(
             )
         )
 
-    orig_upper = {x for x in RE_MONEY_UPPER.findall(original) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
-    rev_upper = {x for x in RE_MONEY_UPPER.findall(revised) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
+    orig_upper = {x for x in RE_MONEY_UPPER.findall(orig_raw) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
+    rev_upper = {x for x in RE_MONEY_UPPER.findall(rev_raw) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
     if orig_upper - rev_upper:
         issues.append(Issue("FAIL", "monetary_amounts", "改稿丢失或改动了原文人民币大写金额。", sorted(orig_upper - rev_upper)))
     if rev_upper - orig_upper:
         issues.append(Issue("FAIL", "monetary_amounts", "改稿新增了原文未出现的人民币大写金额。", sorted(rev_upper - orig_upper)))
 
-    orig_ratios = set(RE_RATIO.findall(original))
-    rev_ratios = set(RE_RATIO.findall(revised))
+    orig_ratios = set(RE_RATIO.findall(orig_norm))
+    rev_ratios = set(RE_RATIO.findall(rev_norm))
     if orig_ratios - rev_ratios:
         issues.append(Issue("FAIL", "ratios", "改稿丢失或改动了原文比例/利率表述。", sorted(orig_ratios - rev_ratios)))
     if rev_ratios - orig_ratios:
         issues.append(Issue("FAIL", "ratios", "改稿新增了原文未出现的比例/利率表述。", sorted(rev_ratios - orig_ratios)))
 
     # Durations (both Arabic & Chinese numerals, dates masked out)
-    orig_dur = extract_durations(original)
-    rev_dur = extract_durations(revised)
+    orig_dur = extract_durations(orig_norm)
+    rev_dur = extract_durations(rev_norm)
     missing_dur = [orig_dur[k] for k in sorted(set(orig_dur) - set(rev_dur))]
     added_dur = [rev_dur[k] for k in sorted(set(rev_dur) - set(orig_dur))]
     if missing_dur or added_dur:
@@ -787,8 +881,8 @@ def verify_texts(
         )
 
     # 7. Direct quotes fidelity (FAIL)
-    orig_quotes = extract_substantive_quotes(original)
-    broken_quotes = [full for full, _ in orig_quotes if full not in revised]
+    orig_quotes = extract_substantive_quotes(orig_raw)
+    broken_quotes = [full for full, _ in orig_quotes if full not in rev_raw]
     if broken_quotes:
         issues.append(
             Issue("FAIL", "direct_quotes", "原文引号内的直接引文在改稿中被改动或删去（直接引文应逐字逐标点保留）。", broken_quotes)
@@ -797,8 +891,8 @@ def verify_texts(
     # 8. Lazy omission patterns newly introduced (FAIL)
     lazy_hits: list[str] = []
     for label, pat in LAZY_OMISSION_PATTERNS:
-        orig_n = len(pat.findall(original))
-        rev_matches = pat.findall(revised)
+        orig_n = len(pat.findall(orig_raw))
+        rev_matches = pat.findall(rev_raw)
         if len(rev_matches) > orig_n:
             lazy_hits.append(f"{label}: {rev_matches[0]}")
     if lazy_hits:
@@ -811,8 +905,8 @@ def verify_texts(
     for mv in LEGAL_MODAL_VERBS:
         if mv in allowed:
             continue
-        c0 = original.count(mv)
-        c1 = revised.count(mv)
+        c0 = orig_raw.count(mv)
+        c1 = rev_raw.count(mv)
         if c0 != c1:
             modal_shifts.append(f"“{mv}”: 原{c0}次 -> 改{c1}次")
     if modal_shifts:
@@ -830,11 +924,11 @@ def verify_texts(
     for full_term, bad_variants in STATUTORY_TERM_ABBREV_GUARD.items():
         if full_term in allowed:
             continue
-        if original.count(full_term) > revised.count(full_term):
+        if orig_raw.count(full_term) > rev_raw.count(full_term):
             for bad in bad_variants:
                 if bad in allowed:
                     continue
-                if revised.count(bad) > original.count(bad):
+                if rev_raw.count(bad) > orig_raw.count(bad):
                     abbrev_hits.append(f"“{full_term}”减少且新出现“{bad}”")
     if abbrev_hits:
         issues.append(
@@ -846,8 +940,8 @@ def verify_texts(
     for term in PROOF_AND_LIABILITY_TERMS:
         if term in allowed:
             continue
-        c0 = original.count(term)
-        c1 = revised.count(term)
+        c0 = orig_raw.count(term)
+        c1 = rev_raw.count(term)
         if c0 != c1:
             proof_shifts.append(f"{term}: 原{c0}次 -> 改{c1}次")
     if proof_shifts:
@@ -859,12 +953,12 @@ def verify_texts(
     for ch in NEGATION_LIMITERS:
         if ch in allowed:
             continue
-        c0 = original.count(ch)
-        c1 = revised.count(ch)
+        c0 = orig_raw.count(ch)
+        c1 = rev_raw.count(ch)
         if c0 != c1 and (abs(c1 - c0) >= 2 or c0 == 0 or c1 == 0):
             neg_shifts.append(f"“{ch}”: 原{c0}次 -> 改{c1}次")
-    exc0 = len(RE_EXCEPTION_CHU.findall(original))
-    exc1 = len(RE_EXCEPTION_CHU.findall(revised))
+    exc0 = len(RE_EXCEPTION_CHU.findall(orig_raw))
+    exc1 = len(RE_EXCEPTION_CHU.findall(rev_raw))
     if exc0 != exc1:
         neg_shifts.append(f"“除……外/除非”: 原{exc0}次 -> 改{exc1}次")
     if neg_shifts:
@@ -877,8 +971,8 @@ def verify_texts(
     for phrase in PROCEDURAL_PHRASES:
         if phrase in allowed:
             continue
-        c0 = original.count(phrase)
-        c1 = revised.count(phrase)
+        c0 = orig_raw.count(phrase)
+        c1 = rev_raw.count(phrase)
         if c1 < c0:
             dropped_proc.append(f"“{phrase}”: 原{c0}次 -> 改{c1}次")
     if dropped_proc:
@@ -886,9 +980,9 @@ def verify_texts(
             Issue("WARN", "procedural_phrases", "固定程序性表述或司法引述语减少；除非属无前文承接的孤立套语，否则应一字不动。", dropped_proc)
         )
 
-    # 13. AI residue scan & cleanup rate + length ratio (WARN)
-    orig_ai = scan_ai_fingerprints(original, allow_terms=allowed, extra_ai_words=extra_ai_words)
-    rev_ai = scan_ai_fingerprints(revised, allow_terms=allowed, extra_ai_words=extra_ai_words)
+    # 13. AI residue scan & cleanup rate + length ratio (WARN, unrounded comparison)
+    orig_ai = scan_ai_fingerprints(orig_raw, allow_terms=allowed, extra_ai_words=extra_ai_words)
+    rev_ai = scan_ai_fingerprints(rev_raw, allow_terms=allowed, extra_ai_words=extra_ai_words)
     orig_ai_total = sum(h["count"] for h in orig_ai)
     rev_ai_total = sum(h["count"] for h in rev_ai)
     if orig_ai_total > 0:
@@ -902,25 +996,26 @@ def verify_texts(
             Issue("WARN", "ai_residue", "改稿中仍检出疑似 AI 词汇腔、逻辑背书、标点混排或加粗清单排版腔。", residue_items)
         )
 
-    orig_len = _compact_len(original)
-    rev_len = _compact_len(revised)
-    ratio = round(rev_len / orig_len, 3) if orig_len > 0 else 1.0
-    if orig_len >= 200 and ratio < min_length_ratio:
+    orig_len = _compact_len(orig_raw)
+    rev_len = _compact_len(rev_raw)
+    raw_ratio = (rev_len / orig_len) if orig_len > 0 else 1.0
+    ratio_display = round(raw_ratio, 3)
+    if orig_len >= 200 and raw_ratio < min_length_ratio:
         issues.append(
             Issue(
                 "WARN",
                 "length_shrinkage",
-                f"改稿非空白字数缩水明显（原文 {orig_len} 字 -> 改稿 {rev_len} 字，比例 {ratio:.1%} < {min_length_ratio:.0%}），请核对是否存在摘要化删减事实。",
-                [f"ratio={ratio}"],
+                f"改稿非空白字数缩水明显（原文 {orig_len} 字 -> 改稿 {rev_len} 字，比例 {raw_ratio:.1%} < {min_length_ratio:.0%}），请核对是否存在摘要化删减事实。",
+                [f"ratio={ratio_display}"],
             )
         )
-    elif orig_len >= 200 and ratio > max_length_ratio:
+    elif orig_len >= 200 and raw_ratio > max_length_ratio:
         issues.append(
             Issue(
                 "WARN",
                 "length_expansion",
-                f"改稿非空白字数异常膨胀（原文 {orig_len} 字 -> 改稿 {rev_len} 字，比例 {ratio:.1%} > {max_length_ratio:.0%}），请核对是否擅自扩写事实或依据。",
-                [f"ratio={ratio}"],
+                f"改稿非空白字数异常膨胀（原文 {orig_len} 字 -> 改稿 {rev_len} 字，比例 {raw_ratio:.1%} > {max_length_ratio:.0%}），请核对是否擅自扩写事实或依据。",
+                [f"ratio={ratio_display}"],
             )
         )
 
@@ -934,7 +1029,7 @@ def verify_texts(
         "summary": {
             "original_chars": orig_len,
             "revised_chars": rev_len,
-            "length_ratio": ratio,
+            "length_ratio": ratio_display,
             "original_ai_hits": orig_ai_total,
             "revised_ai_hits": rev_ai_total,
             "ai_cleanup_rate": cleanup_rate,
@@ -969,7 +1064,13 @@ def format_report_text(report: dict) -> str:
 def _load_config(path: Path | None) -> dict:
     if path is None:
         return {}
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DeaiInputError(f"Failed to load config file {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise DeaiInputError(f"Config file {path} must contain a JSON object")
+    return data
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1020,48 +1121,54 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", dest="json_out", type=Path, help="Optional path to write JSON report.")
     args = parser.parse_args(argv)
 
-    cfg = _load_config(args.config)
-    allow_terms = set(cfg.get("allow_terms", [])) | set(args.allow_term)
-    extra_ai_words = list(cfg.get("extra_ai_words", [])) + list(args.extra_ai_word)
-    min_ratio = args.min_ratio if args.min_ratio is not None else float(cfg.get("min_length_ratio", 0.55))
-    max_ratio = args.max_ratio if args.max_ratio is not None else float(cfg.get("max_length_ratio", 1.45))
+    try:
+        protected_inputs = [p for p in (args.original, args.revised, args.config) if p is not None]
+        if args.json_out is not None:
+            _ensure_safe_output_path(args.json_out, protected_inputs)
 
-    orig_text = read_text_file(args.original)
+        cfg = _load_config(args.config)
+        allow_terms = set(cfg.get("allow_terms", [])) | set(args.allow_term)
+        extra_ai_words = list(cfg.get("extra_ai_words", [])) + list(args.extra_ai_word)
+        min_ratio = args.min_ratio if args.min_ratio is not None else float(cfg.get("min_length_ratio", 0.55))
+        max_ratio = args.max_ratio if args.max_ratio is not None else float(cfg.get("max_length_ratio", 1.45))
 
-    if args.audit_only:
-        report = audit_draft(orig_text, allow_terms=allow_terms, extra_ai_words=extra_ai_words)
+        orig_text = read_text_file(args.original)
+
+        if args.audit_only:
+            report = audit_draft(orig_text, allow_terms=allow_terms, extra_ai_words=extra_ai_words)
+            if args.json_out:
+                _atomic_write_text(args.json_out, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+            print(format_audit_text(report))
+            return 0
+
+        if args.revised is None:
+            raise DeaiInputError("revised file path is required unless --audit-only is specified")
+
+        rev_text = read_text_file(args.revised)
+        if args.strip_sections:
+            rev_text = extract_first_section(rev_text)
+
+        report = verify_texts(
+            orig_text,
+            rev_text,
+            min_length_ratio=min_ratio,
+            max_length_ratio=max_ratio,
+            allow_terms=allow_terms,
+            extra_ai_words=extra_ai_words,
+        )
+
         if args.json_out:
-            args.json_out.parent.mkdir(parents=True, exist_ok=True)
-            args.json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(format_audit_text(report))
+            _atomic_write_text(args.json_out, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+
+        print(format_report_text(report))
+        if report["status"] == "FAIL":
+            return 2
+        if report["status"] == "WARN" and args.strict:
+            return 1
         return 0
-
-    if args.revised is None:
-        parser.error("revised file path is required unless --audit-only is specified")
-
-    rev_text = read_text_file(args.revised)
-    if args.strip_sections:
-        rev_text = extract_first_section(rev_text)
-
-    report = verify_texts(
-        orig_text,
-        rev_text,
-        min_length_ratio=min_ratio,
-        max_length_ratio=max_ratio,
-        allow_terms=allow_terms,
-        extra_ai_words=extra_ai_words,
-    )
-
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    print(format_report_text(report))
-    if report["status"] == "FAIL":
-        return 2
-    if report["status"] == "WARN" and args.strict:
-        return 1
-    return 0
+    except DeaiInputError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

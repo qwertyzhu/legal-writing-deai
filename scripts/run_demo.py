@@ -257,7 +257,7 @@ def main() -> int:
     v3 = json.loads(docx_verify_json.read_text(encoding="utf-8"))
     v4 = json.loads(tbl_verify.read_text(encoding="utf-8"))
 
-    print("Demo v0.2.0 completed successfully:")
+    print("Demo completed successfully:")
     print(f"  - Pre-edit audit: ai_hits={v0['summary']['ai_total_hits']} across {v0['summary']['ai_hit_categories']} categories")
     print(
         f"  - Markdown De-AI audit: status={v1['status']}, fails={v1['summary']['fail_count']}, "

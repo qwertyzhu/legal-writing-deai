@@ -29,9 +29,24 @@ jobs:
           python skills/legal-writing-deai/scripts/export_prompts.py --format toolbox-json --output demo-output/smoke-toolbox.json
       - name: Install optional DOCX & test dependencies
         run: python -m pip install -e ".[dev]"
-      - name: Run pytest (verification, Word Track Changes, privacy guard)
+      - name: Run pytest (verification, Word Track Changes, web engine, privacy guard)
         run: python -m pytest
       - name: Run fictional end-to-end demo
         run: python scripts/run_demo.py --clean
-      - name: Pack reproducible .skill archive
-        run: python scripts/pack_skill.py --output-dir dist
+      - name: Pack reproducible archives and verify SHA256SUMS
+        shell: python
+        run: |
+          import hashlib, os, subprocess, sys
+          from pathlib import Path
+          ref = os.environ.get("GITHUB_REF", "")
+          cmd = [sys.executable, "scripts/pack_skill.py", "--output-dir", "dist"]
+          if ref.startswith("refs/tags/v"):
+              cmd.extend(["--expect-version", ref.removeprefix("refs/tags/v")])
+          subprocess.run(cmd, check=True)
+          sums = (Path("dist") / "SHA256SUMS.txt").read_text(encoding="ascii").strip().splitlines()
+          assert len(sums) >= 3, f"Expected >=3 checksum lines, got {sums}"
+          for line in sums:
+              expected, fname = line.split("  ", 1)
+              actual = hashlib.sha256((Path("dist") / fname).read_bytes()).hexdigest().upper()
+              assert actual == expected, f"Checksum mismatch for {fname}: {actual} != {expected}"
+          print(f"Verified {len(sums)} reproducible artifact checksums.")

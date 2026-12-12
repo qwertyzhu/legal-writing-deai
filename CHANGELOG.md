@@ -1,8 +1,27 @@
 # Changelog
 
+## 0.3.1 - 2026-12-12
+
+根据独立代码与安全审计报告（P0/P1/高价值 P2）完成全链路加固与一致性升级：
+
+- **独立单文件离线 HTML 工具加固（Safari/iOS 兼容 + 隐私盾 + Word 合规导出）**：
+  - 全面移除 4 处正则后行断言（`(?<!...)`），修复 Safari / iOS 15–16.3 全页脚本解析失败；
+  - 隐私脱敏盾支持带空格/连字符手机号（如 `138-0000-0001`）、15/18 位身份证、分组银行卡、全角数字/符号/IDN 邮箱，并同步脱敏「补充特别要求（`customNote`）」；改用每次请求独立的不可变脱敏映射快照并预先避让原文已有 `[类别N]` 占位符，还原时兼容全角括号并对未命中/未解析占位符给出告警；
+  - Diff 分词与字数统计改为 Unicode 码点安全（完整保留 `𠮷`/`𠮶` 等增补区汉字与 `U+2028`），长段 diff 先裁公共前后缀再进 LCS，段落对齐预缓存字符集并修正低相似度惩罚防止无关条款强行配对，消除双次 diff 渲染与流式预览卡顿；
+  - 浏览器导出 `.docx` 严格校验并拦截 XML 1.0 禁止控制字符与孤立代理项、按 Transitional WML 顺序排列 `w:spacing` → `w:ind` → `w:jc`、补齐 `w:pgMar` 必需属性（`header`/`footer`/`gutter`）与合法 DOS ZIP 日期（`1980-01-01`）；导入 `.docx` 增设 30 MB 压缩体积与 20 MB 流式解压上限，并校验 `DOMParser` `parsererror` 与 `w:document`/`w:body` 根节点；
+  - 浏览器端离线核验补齐 `……略` 省略截断 FAIL、全角数字/字母归一化、`人民币壹佰元整` 大写金额、CJK 邻接 ISO 日期/哈希边界以及改前扫雷的司解文号与证明/责任词，与 `verify_deai.py` 达成完全一致。
+- **Python 引擎与 OOXML 修订加固（`verify_deai.py` / `docx_track_changes.py`）**：
+  - 两脚本全部升级为有界 ZIP/XML 读取（防压缩炸弹与深层嵌套）、受控输入错误处理（`verify_deai.py` 输入异常统一退出码 `3`，`docx_track_changes.py` 统一退出码 `2`，无裸 traceback）、输入输出同路径防覆盖校验及原子临时文件写回（校验通过后再 `os.replace` 落盘）；
+  - `docx_track_changes.py` 新增整格清空前拦截（防止损坏 Word 表格 `<w:tc>`）、有符号十进制修订/批注 ID 归一防碰撞、自动补建缺失的 `word/_rels/document.xml.rels`、动态解析非默认批注部件路径与内容类型、插入段落剥离 `<w:sectPr>` 并严格排序 `<w:pPr>` 子节点、保护法定模态与责任词（`不得`/`连带`等）免被语义去碎片吞并样式，并在跳过不可编辑段时如实返回 `status: "partial"` 与 `accept_matches_revised_input` 标志；
+  - `verify_deai.py` 修复 `人民币壹佰元整` 漏检、全角数字/符号归一化、CJK 邻接 ISO 日期/哈希匹配、bare `\r` 换行及未舍入字数比例阈值比较。
+- **打包、规范兼容与隐私守卫升级（`SKILL.md` / `pack_skill.py` / CI）**：
+  - `skills/legal-writing-deai/SKILL.md` 恢复严格符合 Anthropic Agent Skills 规范的顶层字段（`name`/`description`/`license`/`metadata`），`scripts/pack_skill.py` 在生成 `legal-writing-deai-skillhub.zip` 时自动合成 SkillHub 单行顶层 frontmatter，兼顾双平台规范；
+  - 修复 `pack_skill.py` 在含 `evals/` 的父路径下误排所有运行时文件的缺陷、新增 4 处版本号跨文件一致性校验、强制仓库与归档文本 LF 行尾（配合 `.gitattributes` 实现跨平台可复现 SHA-256），并在 CI 中验证标签版本与 `SHA256SUMS.txt`；
+  - 重构 `tests/test_skill_and_privacy.py` 移除硬编码本机路径字面量，改用通用路径正则 + `git ls-files` + 已跟踪 `.docx` XML/元数据扫描。
+
 ## 0.3.0 - 2026-12-12
 
-- **独立单文件离线 HTML 小工具（手机 / 电脑双端自适应）**：新增 `scripts/build_web_tool.py` 从单一事实源生成 100% 零外链 CDN 的 `docs/index.html`、`skills/legal-writing-deai/assets/legal-writing-deai.html` 与 Release 下载件 `legal-writing-deai.html`（约 40 KB，断网双击即用）。完整内嵌：12 类体例与三档力度选择、前置本地隐私脱敏/还原、BYOK 多厂商直连（含本机 Ollama）与免 Key 一键复制双轨、与 `verify_deai.py` 同源的改前扫雷/改后硬核验引擎、中文语义去碎片行内红线 Diff，以及纯原生 JS `.docx` 读写与真 Word 原生修订版 `.docx` / 干净定稿 `.docx` 本地导出。
+- **独立单文件离线 HTML 小工具（手机 / 电脑双端自适应）**：新增 `scripts/build_web_tool.py` 从单一事实源生成 100% 零外链 CDN 的 `docs/index.html`、`skills/legal-writing-deai/assets/legal-writing-deai.html` 与 Release 下载件 `legal-writing-deai.html`（约 100 KB，断网双击即用）。完整内嵌：12 类体例与三档力度选择、前置本地隐私脱敏/还原、BYOK 多厂商直连（含本机 Ollama）与免 Key 一键复制双轨、与 `verify_deai.py` 同源的改前扫雷/改后硬核验引擎、中文语义去碎片行内红线 Diff，以及纯原生 JS `.docx` 读写与真 Word 原生修订版 `.docx` / 干净定稿 `.docx` 本地导出。
 - **SkillHub 规范全面适配**：按腾讯 `skillhub` CLI 源码解析规则升级 `SKILL.md` 为单行双向兼容 YAML frontmatter（补齐 `slug`、`displayName`、`version`、`summary`、`tags`、`license`、`homepage` 并消除多行 `>-` 解析截断问题）；`pack_skill.py` 同步产出 `legal-writing-deai-skillhub.zip` 与独立 `legal-writing-deai.html`，并已通过 `skillhub publish --dry-run` 实机目录与 ZIP 双重预检。
 
 ## 0.2.0 - 2026-12-12

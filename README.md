@@ -27,7 +27,7 @@
 
 ```mermaid
 flowchart LR
-    A["法律文书初稿 (.txt/.md/.docx)"] --> B["第0步：判定12类体例 + 锁定8类敏感要素"]
+    A["法律文书初稿 (.txt/.md/.docx)"] --> B["第0步：判定12类体例 + 锁定9类敏感要素"]
     B --> C["第1–2步：按体例改表达（词汇+排版双清理，保护程序套语）"]
     C --> D["交付三部分：完整改稿 + 7列实质修改表 + 待核验项"]
     D --> E{"verify_deai.py 零依赖硬校验"}
@@ -64,7 +64,7 @@ flowchart LR
 
 ### 4. 独立单文件离线 HTML 小工具（手机 / 电脑免安装 · 零外链 CDN）
 
-不会用命令行或外出开庭时，只需一份 **~40 KB 的纯自包含单文件 HTML**：
+不会用命令行或外出开庭时，只需一份 **约 125 KB 的纯自包含单文件 HTML**：
 - **单独下载双击即用**：在 [GitHub Releases](https://github.com/qwertyzhu/legal-writing-deai/releases/latest) 下载 `legal-writing-deai.html`（或直接打开仓库内的 [`docs/index.html`](docs/index.html) / [`skills/legal-writing-deai/assets/legal-writing-deai.html`](skills/legal-writing-deai/assets/legal-writing-deai.html)），传到手机或电脑断网均可运行，**100% 零外链 CDN**；
 - **完整内嵌四大离线/联网引擎**：
   1. **12 类全领域体例 + 三档力度 + 前置本地脱敏/还原盾**（身份证/信用代码/手机/银行卡/邮箱/自定义主体全在本地内存处理）；
@@ -85,10 +85,11 @@ flowchart LR
 
 Skill 完整自包含在 [`skills/legal-writing-deai/`](skills/legal-writing-deai/)（入口文件 [`SKILL.md`](skills/legal-writing-deai/SKILL.md)）：
 
-- **SkillHub（腾讯 `skillhub.cn`）**：`SKILL.md` 已按 SkillHub 官方单行 YAML frontmatter 规范适配（含 `slug`、`displayName`、`version`、`summary`、`tags`、`license`、`homepage`），可从 Release 下载 `legal-writing-deai-skillhub.zip` 或直接通过 CLI 预检/发布：
+- **SkillHub（腾讯 `skillhub.cn`）**：仓库内 `SKILL.md` 严格遵循 Agent Skills 规范顶层字段，`scripts/pack_skill.py` 在打包 `legal-writing-deai-skillhub.zip` 时自动合成 SkillHub 要求的单行顶层 YAML frontmatter（含 `slug`、`displayName`、`version`、`summary`、`tags`、`license`、`homepage`）。可从 Release 下载或本地打包后通过 CLI 预检/发布：
   ```bash
-  skillhub publish --dry-run skills/legal-writing-deai
-  skillhub publish skills/legal-writing-deai --changelog "v0.3.0: 新增零外链离线单文件 HTML 工具并适配 SkillHub"
+  python scripts/pack_skill.py --output-dir dist
+  skillhub publish --dry-run dist/legal-writing-deai-skillhub.zip
+  skillhub publish dist/legal-writing-deai-skillhub.zip --changelog "v0.3.1: 全链路安全、Safari/WML 合规与打包一致性加固"
   ```
 - **Claude Code / Antigravity / OpenCode / DeepSeek Harness**：将 `skills/legal-writing-deai/` 复制到对应平台的全局 `skills/` 目录（或项目 `.claude/skills/`），或通过 `magpie library` 统一分发。
 - **Codex**：直接指向本仓库的 `skills/legal-writing-deai` 目录安装，或下载 Release 中的 `legal-writing-deai.skill` 归档（配合 `SHA256SUMS.txt` 校验）。
