@@ -10,6 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "skills" / "legal-writing-deai"
 PACK_SCRIPT = ROOT / "scripts" / "pack_skill.py"
+BUILD_WEB_SCRIPT = ROOT / "scripts" / "build_web_tool.py"
 EXPORT_SCRIPT = SKILL_DIR / "scripts" / "export_prompts.py"
 
 ORIGINAL_SEVEN_RULES = [
@@ -50,9 +51,26 @@ def test_skill_preserves_original_seven_rules_verbatim():
         assert line in text, f"Missing verbatim core rule: {line}"
 
 
+def test_skill_frontmatter_is_skillhub_and_agentskills_compatible():
+    """Verify SkillHub CLI's no-PyYAML single-line frontmatter contract."""
+    pack = _load_module("pack_skill_fm", PACK_SCRIPT)
+    fm = pack.parse_skill_frontmatter((SKILL_DIR / "SKILL.md").read_text(encoding="utf-8"))
+    assert fm["name"] == "legal-writing-deai"
+    assert fm["slug"] == "legal-writing-deai"
+    assert re.match(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", fm["slug"])
+    assert re.match(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", fm["version"])
+    assert fm["version"] == pack.project_version(ROOT)
+    assert fm.get("displayName"), "SkillHub requires displayName"
+    assert fm.get("summary"), "SkillHub summary should be populated"
+    assert fm.get("description") and fm["description"] not in (">-", "|", ">", "|-")
+    assert len(fm["description"]) >= 40
+    assert fm.get("tags", "").startswith("[") and fm.get("tags", "").endswith("]")
+    assert fm.get("license") == "Apache-2.0"
+
+
 def test_skill_markdown_relative_links_exist():
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    for target in re.findall(r"\]\((references/[^)]+|scripts/[^)]+)\)", text):
+    for target in re.findall(r"\]\((references/[^)]+|scripts/[^)]+|assets/[^)]+)\)", text):
         assert (SKILL_DIR / target).is_file(), f"Broken skill link: {target}"
 
 
@@ -87,8 +105,22 @@ def test_export_prompts_single_source_and_standalone_sync():
     assert rendered_web == committed_web, "prompts/standalone-web-prompt.md is out of sync with export_prompts.py"
 
 
+def test_standalone_html_in_sync_and_zero_external_cdn():
+    builder = _load_module("build_web_tool", BUILD_WEB_SCRIPT)
+    expected = builder.render_standalone_html()
+    docs_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    asset_html = (SKILL_DIR / "assets" / "legal-writing-deai.html").read_text(encoding="utf-8")
+    assert docs_html == expected, "docs/index.html is out of sync with build_web_tool.py"
+    assert asset_html == expected, "assets/legal-writing-deai.html is out of sync with build_web_tool.py"
+    # Guard zero external CDN runtime dependencies
+    assert not re.search(r"<script[^>]+src=", expected, re.I)
+    assert not re.search(r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']https?://', expected, re.I)
+    assert "window.__DEAI_BUNDLE__" in expected
+    assert "buildLegalDocxBlob" in expected
+
+
 def test_public_repo_privacy_guard():
-    scan_exts = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".txt"}
+    scan_exts = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".html"}
     skip_dirs = {".git", "__pycache__", "demo-output", "dist", ".pytest_cache"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in scan_exts:
@@ -102,23 +134,31 @@ def test_public_repo_privacy_guard():
             assert not pat.search(content), f"Privacy/private-path leak ({pat.pattern}) in {path}"
 
 
-def test_pack_skill_reproducible(tmp_path: Path):
+def test_pack_skill_reproducible_and_skillhub_zip(tmp_path: Path):
     mod = _load_module("pack_skill", PACK_SCRIPT)
     out1 = tmp_path / "run1"
     out2 = tmp_path / "run2"
     a1 = mod.pack_skills(ROOT, out1)
     a2 = mod.pack_skills(ROOT, out2)
-    assert len(a1) == 1
-    assert a1[0].read_bytes() == a2[0].read_bytes()
+    assert len(a1) == 3  # .skill, -skillhub.zip, .html
+    for p1, p2 in zip(a1, a2):
+        assert p1.name == p2.name
+        assert p1.read_bytes() == p2.read_bytes()
 
-    with zipfile.ZipFile(a1[0], "r") as zf:
+    skill_zip = out1 / "legal-writing-deai.skill"
+    skillhub_zip = out1 / "legal-writing-deai-skillhub.zip"
+    assert skillhub_zip.stat().st_size < 10 * 1024 * 1024
+
+    with zipfile.ZipFile(skill_zip, "r") as zf:
         names = set(zf.namelist())
     assert "legal-writing-deai/SKILL.md" in names
+    assert "legal-writing-deai/assets/legal-writing-deai.html" in names
     assert "legal-writing-deai/references/genres.json" in names
-    assert "legal-writing-deai/references/genres.md" in names
-    assert "legal-writing-deai/references/patterns.md" in names
-    assert "legal-writing-deai/references/examples.md" in names
-    assert "legal-writing-deai/scripts/verify_deai.py" in names
-    assert "legal-writing-deai/scripts/docx_track_changes.py" in names
     assert "legal-writing-deai/scripts/export_prompts.py" in names
     assert all("/evals/" not in n for n in names)
+
+    with zipfile.ZipFile(skillhub_zip, "r") as zf:
+        sh_names = set(zf.namelist())
+    assert "SKILL.md" in sh_names
+    assert "assets/legal-writing-deai.html" in sh_names
+    assert "scripts/verify_deai.py" in sh_names

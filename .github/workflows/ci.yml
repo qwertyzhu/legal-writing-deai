@@ -23,6 +23,7 @@ jobs:
           cache: pip
       - name: Smoke-test zero-dependency verify_deai.py and export_prompts.py
         run: |
+          python scripts/build_web_tool.py --check
           python skills/legal-writing-deai/scripts/verify_deai.py --audit-only examples/civil-brief-ai-draft.md
           python skills/legal-writing-deai/scripts/verify_deai.py examples/civil-brief-ai-draft.md examples/civil-brief-revised.md --strip-sections
           python skills/legal-writing-deai/scripts/export_prompts.py --format toolbox-json --output demo-output/smoke-toolbox.json

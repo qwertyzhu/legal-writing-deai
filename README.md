@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/badge/license-Apache_2.0-1B3A5C)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
 
-**中文法律文书「去 AI 味」本地优先 Agent Skill：12 类全领域法律文书体例规则 + 改前扫雷/改后零依赖确定性核验门 + Microsoft Word (`.docx`) 原生修订与审阅批注生成 + 单一事实源提示词导出。**
+**中文法律文书「去 AI 味」本地优先 Agent Skill + 独立单文件离线 HTML 小工具：12 类全领域法律文书体例规则 + 改前扫雷/改后零依赖确定性核验门 + Microsoft Word (`.docx`) 原生修订与审阅批注生成 + SkillHub 兼容发布包。**
 
 将 AI 生成的法律分析报告腔改写为资深中国执业律师的实务笔法——**只改表达，不改法律含义**；先交付完整改稿，再以 7 列表格单列可能影响法律含义的修改交律师确认，并用本地脚本硬核验数字、案号、法条、证据编号与直接引文零丢失、零编造。
 
@@ -62,10 +62,20 @@ flowchart LR
 - **支持合并单元格表格（如最高法要素式起诉状 `.docx`）**：安全修订单元格内纯文本段落，绝不破坏 `gridSpan`/`vMerge` 合并结构；
 - **双向数学校验**：拒绝全部修订 == 原文档、接受全部修订 == 改稿（== 干净定稿），并校验全部批注锚点、关系与 Content_Types 合法。
 
-### 4. 单一事实源导出（普通网页大模型 & AI 工具箱复用）
+### 4. 独立单文件离线 HTML 小工具（手机 / 电脑免安装 · 零外链 CDN）
+
+不会用命令行或外出开庭时，只需一份 **~40 KB 的纯自包含单文件 HTML**：
+- **单独下载双击即用**：在 [GitHub Releases](https://github.com/qwertyzhu/legal-writing-deai/releases/latest) 下载 `legal-writing-deai.html`（或直接打开仓库内的 [`docs/index.html`](docs/index.html) / [`skills/legal-writing-deai/assets/legal-writing-deai.html`](skills/legal-writing-deai/assets/legal-writing-deai.html)），传到手机或电脑断网均可运行，**100% 零外链 CDN**；
+- **完整内嵌四大离线/联网引擎**：
+  1. **12 类全领域体例 + 三档力度 + 前置本地脱敏/还原盾**（身份证/信用代码/手机/银行卡/邮箱/自定义主体全在本地内存处理）；
+  2. **BYOK 多模型流式直连**（DeepSeek / 阿里云百炼 / 硅基流动 / Kimi / 智谱 / OpenAI / 本机 Ollama）与**免 Key 一键复制完整指令 + 脱敏正文**双轨；
+  3. **与 `verify_deai.py` 同源的离线改前扫雷 & 改后硬核验**（12 类 AI 味指纹定位、清零率统计、FAIL/WARN 卡片）；
+  4. **可视化中文去碎片行内红线 Diff + 纯原生 JS 读写 `.docx`**：直接导入本地 `.docx`，一键下载**真 Microsoft Word 原生修订版 `.docx`**（含 `<w:del>`/`<w:ins>`）与**干净定稿 `.docx`**。
+
+### 5. 单一事实源导出（普通网页大模型 & AI 工具箱复用）
 
 - 不用编程 Agent 的同行可直接复制 [prompts/standalone-web-prompt.md](prompts/standalone-web-prompt.md) 贴入 DeepSeek / Kimi / Claude / ChatGPT 网页端；
-- 开发者可运行 `scripts/export_prompts.py` 从 `references/genres.json` 一键导出网页 Prompt（支持指定体例和轻/标准/精简三档）或对齐 `cn-lawyer-ai-toolbox` `AI-02` 的 JSON / TypeScript 片段。
+- 开发者可运行 `scripts/export_prompts.py` 从 `references/genres.json` 一键导出网页 Prompt 或对齐 `cn-lawyer-ai-toolbox` `AI-02` 的 JSON / TypeScript 片段；运行 `scripts/build_web_tool.py` 自动同步生成全部单文件 HTML。
 
 ---
 
@@ -75,8 +85,14 @@ flowchart LR
 
 Skill 完整自包含在 [`skills/legal-writing-deai/`](skills/legal-writing-deai/)（入口文件 [`SKILL.md`](skills/legal-writing-deai/SKILL.md)）：
 
+- **SkillHub（腾讯 `skillhub.cn`）**：`SKILL.md` 已按 SkillHub 官方单行 YAML frontmatter 规范适配（含 `slug`、`displayName`、`version`、`summary`、`tags`、`license`、`homepage`），可从 Release 下载 `legal-writing-deai-skillhub.zip` 或直接通过 CLI 预检/发布：
+  ```bash
+  skillhub publish --dry-run skills/legal-writing-deai
+  skillhub publish skills/legal-writing-deai --changelog "v0.3.0: 新增零外链离线单文件 HTML 工具并适配 SkillHub"
+  ```
 - **Claude Code / Antigravity / OpenCode / DeepSeek Harness**：将 `skills/legal-writing-deai/` 复制到对应平台的全局 `skills/` 目录（或项目 `.claude/skills/`），或通过 `magpie library` 统一分发。
 - **Codex**：直接指向本仓库的 `skills/legal-writing-deai` 目录安装，或下载 Release 中的 `legal-writing-deai.skill` 归档（配合 `SHA256SUMS.txt` 校验）。
+- **手机 / 电脑免安装单文件版**：直接下载 Release 中的 `legal-writing-deai.html` 双击打开即可离线使用。
 
 ### 本地运行演示（60 秒验收）
 
