@@ -1,0 +1,13 @@
+{
+  "name": "legal-writing-deai",
+  "version": "0.1.0",
+  "description": "中文法律文书去 AI 化改稿 Agent Skill：12 类全领域法律文书体例规则、零依赖确定性核验脚本与 Microsoft Word 原生修订（Track Changes）对比生成。",
+  "author": {
+    "name": "lawyer朱思浩 (qwertyzhu)",
+    "url": "https://github.com/qwertyzhu"
+  },
+  "license": "Apache-2.0",
+  "skills": [
+    "skills/legal-writing-deai"
+  ]
+}

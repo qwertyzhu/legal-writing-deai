@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "legal-writing-deai"
+version = "0.1.0"
+description = "中文法律文书去 AI 化改稿 Agent Skill：全领域体例规则 + 零依赖确定性核验门 + Word (.docx) 原生修订输出"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = []
+
+[project.optional-dependencies]
+docx = [
+  "lxml>=5,<7",
+  "python-docx>=1.1,<2",
+]
+dev = [
+  "lxml>=5,<7",
+  "python-docx>=1.1,<2",
+  "pytest>=8,<9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.setuptools]
+packages = []

@@ -1,0 +1,7 @@
+interface:
+  display_name: "法律文书去 AI 味"
+  short_description: "中文法律文书去 AI 化改稿与确定性核验 / De-AI Chinese legal drafts with deterministic checks and DOCX redlines."
+  brand_color: "#1B3A5C"
+  default_prompt: "请对这份法律文书进行去 AI 味改稿：只改表达不改法律含义，按体例保留程序性结构语，先输出完整改稿，再以 7 列表格单列可能影响法律含义的修改，并运行确定性校验脚本核对数字、案号、法条与引文。"
+policy:
+  allow_implicit_invocation: true
