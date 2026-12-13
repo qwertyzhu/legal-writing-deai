@@ -59,6 +59,30 @@ def test_overbudget_crossed_unique_anchors_preserve_repeated_formatting(tmp_path
     assert result.paragraphs[2].runs[0].bold is True
 
 
+def test_overbudget_repeated_paragraphs_pair_an_edit_in_a_single_cell(tmp_path):
+    repeated = "双方须按约履行。"
+    original = "被告应于三日内提交书面意见。"
+    revised = "被告应于五日内提交书面意见。"
+    doc = Document()
+    for _ in range(250):
+        doc.add_paragraph(repeated)
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = original
+    for _ in range(249):
+        doc.add_paragraph(repeated)
+    doc.add_paragraph("原结语")
+    src = tmp_path / "original.docx"
+    doc.save(src)
+    text, red, clean = (tmp_path / name for name in ("revised.txt", "red.docx", "clean.docx"))
+    text.write_text("\n".join(["新导语", *([repeated] * 250), revised, *([repeated] * 249), "新结语"]), encoding="utf-8")
+
+    assert tc.main([str(src), str(text), "--include-tables", "-o", str(red), "--clean-output", str(clean)]) == 0
+    assert Document(clean).tables[0].cell(0, 0).text == revised
+    with zipfile.ZipFile(red) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    assert root.findtext(f".//{W}tc/{W}p/{W}del/{W}r/{W}delText") == "三"
+    assert root.findtext(f".//{W}tc/{W}p/{W}ins/{W}r/{W}t") == "五"
+
+
 def test_bad_local_zip_offset_is_a_controlled_input_error(tmp_path, monkeypatch, capsys):
     src = _make_sample_docx(tmp_path / "orig.docx", ["安全对照"])
     original = zipfile.ZipFile.infolist

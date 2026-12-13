@@ -1359,6 +1359,34 @@ def _align_exact_bounded(
     return None
 
 
+def _align_exact_gaps(
+    rows: list[tuple[str, int | None, int | None]],
+    orig: list[str],
+    rev: list[str],
+    editable: list[bool],
+    start: int,
+    orig_end: int,
+    rev_end: int,
+) -> list[tuple[str, int | None, int | None]]:
+    out: list[tuple[str, int | None, int | None]] = []
+    oi = rj = start
+    gap_start = 0
+    for k, (kind, i, j) in enumerate([*rows, ("pair", orig_end, rev_end)]):
+        if kind != "pair" or i is None or j is None:
+            continue
+        if oi < i and rj < j:
+            try:
+                out.extend(_align_window_dp(orig[oi:i], rev[rj:j], editable[oi:i], oi, rj))
+            except TrackChangesError:
+                out.extend(rows[gap_start:k])
+        else:
+            out.extend(rows[gap_start:k])
+        if k < len(rows):
+            out.append(rows[k])
+        oi, rj, gap_start = i + 1, j + 1, k + 1
+    return out
+
+
 def align_nonempty_paragraphs(
     orig_texts: list[str],
     rev_texts: list[str],
@@ -1395,6 +1423,8 @@ def align_nonempty_paragraphs(
         shared = Counter(mid_orig) & Counter(mid_rev)
         repeated = {text: count for text, count in shared.items() if count > 1}
         exact = _align_exact_bounded(mid_orig, mid_rev, pre) if repeated else None
+        if exact is not None:
+            exact = _align_exact_gaps(exact, orig_texts, rev_texts, editable, pre, n - suf, m - suf)
         if exact is not None and all(typ != "delete" or editable[i] for typ, i, _ in exact):
             ops.extend(exact)
             ops.extend(("pair", n - suf + k, m - suf + k) for k in range(suf))
