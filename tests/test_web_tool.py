@@ -1027,6 +1027,29 @@ def test_review_web_export_soft_sections_and_format_changes():
     assert change.getparent().find(f"{W}sz").get(f"{W}val") == "24"
 
 
+def test_word_exports_exclude_review_after_a_wrapped_heading():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const out = [];
+        for (const br of ['\n','\u2028']) {
+          const draft = '第一部分：修改后的完整文书\n正式\u2028条款\n第二部分：'+br+'可能影响法律含义的修改\n审阅附注';
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob('原始\u2028条款', draft, mode);
+            out.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return out;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == ["正式", "条款"]
+        assert len(list(root.iter(f"{W}br"))) == 1
+
+
 def test_review_zip_local_header_integrity_and_opc_names():
     import io
 

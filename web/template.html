@@ -681,7 +681,7 @@ ins.d-ins {
   function extractFirstSection(rawText) {
     const text = normalizeNewlines(rawText);
     const m1 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n/m);
-    const m2 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改[^\n]*/m);
+    const m2 = findReviewSection(text);
     if (m1 && m2 && m2.index > m1.index + m1[0].length) {
       return text.slice(m1.index + m1[0].length, m2.index).trim();
     }
@@ -2143,7 +2143,7 @@ ins.d-ins {
     const m1 = text.match(/^[^\S\n\u2028]*(?:#{1,4}[^\S\n\u2028]*|\*\*)?第一部分(?:[：:]|[^\S\n\u2028])*修改后的完整文书[^\n\u2028]*(?:[\n\u2028]|$)/m);
     const start = m1 ? m1.index + m1[0].length : 0;
     const body = text.slice(start);
-    const m2 = body.match(/^[^\S\n\u2028]*(?:#{1,4}[^\S\n\u2028]*|\*\*)?第二部分(?:[：:]|[^\S\n\u2028])*可能影响法律含义的修改[^\n\u2028]*/m);
+    const m2 = findReviewSection(body);
     const section = (m2 ? body.slice(0, m2.index) : body)
       .replace(/^#{1,6}[^\S\n\u2028]*/gm, '')
       .replace(/\*\*(.*?)\*\*/g, '$1')
