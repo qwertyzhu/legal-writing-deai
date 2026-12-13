@@ -117,6 +117,7 @@ body {
   .nav-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 5px; overflow-x: visible; }
   .nav-tab { min-width: 0; white-space: normal; font-size: 11.5px; line-height: 1.32; padding: 8px 3px; text-align: center; }
 }
+.nw { white-space: nowrap; display: inline-block; }
 .panel { display: none; }
 .panel.active { display: block; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -265,7 +266,7 @@ ins.d-ins {
     <div class="brand">
       <div class="brand-mark">法</div>
       <div>
-        <h1>中国法律文书「去 AI 味」工具 <span style="font-size:11px;font-weight:600;color:#D8B778;">v0.3.3</span></h1>
+        <h1>中国法律文书「去 AI 味」工具 <span style="font-size:11px;font-weight:600;color:#D8B778;">v0.3.4</span></h1>
         <div class="sub">100% 离线优先 · 零外链双击即用 · 12 类全领域体例 · By lawyer朱思浩</div>
       </div>
     </div>
@@ -280,8 +281,8 @@ ins.d-ins {
 <main class="wrap">
   <nav class="nav-tabs" role="tablist">
     <button class="nav-tab active" data-tab="workbench" type="button">① 改稿工作台</button>
-    <button class="nav-tab" data-tab="audit" type="button">② 离线扫雷与硬核验</button>
-    <button class="nav-tab" data-tab="redline" type="button">③ 红线对比与 Word 导出</button>
+    <button class="nav-tab" data-tab="audit" type="button">② 离线扫雷<span class="nw">与硬核验</span></button>
+    <button class="nav-tab" data-tab="redline" type="button">③ 红线对比<span class="nw">与 Word 导出</span></button>
   </nav>
 
   <!-- TAB 1: WORKBENCH -->
@@ -488,7 +489,7 @@ ins.d-ins {
 <div class="toast" id="toast"></div>
 
 <script>
-window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "civil-pleading", "group": "民事 / 民商事诉讼", "label": "民商事《起诉状 / 上诉状 / 再审申请书》", "documents": ["起诉状", "上诉状", "再审申请书", "要素式起诉状"], "structure_mode": "four_stage", "structure_note": "优先采用「争议焦点—事实与证据—法律依据—具体结论」；要素式起诉状的“事实与理由”栏保持短促凝练，紧扣表内要素。", "protected_terms": ["原告", "被告", "第三人", "上诉人", "被上诉人", "再审申请人"], "preset_instruction": "民事/民商事起诉、上诉或再审文书：优先按「争议焦点—事实与证据—法律依据—具体结论」层层推进（要素式诉状保持简短要素口径）；诉请数额、计算式、顺位、利息起算点与法律关系表述精确无歧义，删除情绪化修饰、伪权威空背书与机械排比。"}, {"code": "02", "id": "civil-brief", "group": "民事 / 民商事诉讼", "label": "民商事《答辩状 / 代理词 / 庭后补充意见》", "documents": ["答辩状", "代理词", "庭后补充代理意见"], "structure_mode": "four_stage", "structure_note": "紧扣庭审争议焦点走四段式，事实段不夹评价，证据编号紧跟事实。", "protected_terms": ["代理人认为", "原告主张", "答辩人意见", "答辩人认为", "综上所述", "据上", "为此"], "preset_instruction": "民商事法院提交版答辩状或代理词：紧扣庭审争议焦点，句式短促犀利，事实与证据编号紧扣，保留「代理人认为」「综上所述」「为此」等程序性结构语，压缩空转复述与加粗冒号清单腔，严禁将主张/辩称改写为既定事实。"}, {"code": "03", "id": "civil-evidence-motion", "group": "民事 / 民商事诉讼", "label": "民商事《质证意见 / 证据说明 / 调查与保全申请》", "documents": ["质证意见", "证据说明", "调查令申请书", "财产保全申请书", "延期举证申请书"], "structure_mode": "preserve_genre", "structure_note": "按证据序号围绕真实性、合法性、关联性、证明力展开，或按法定申请条件逐项对应，不强套四段式。", "protected_terms": ["真实性", "合法性", "关联性", "证明力", "申请人", "被申请人"], "preset_instruction": "质证与程序性申请文书：围绕证据三性一力或申请法定条件直入主题，不夹杂情绪评价，精确保留证据编号、页码、案号、公证号、时间戳/哈希值与数字。"}, {"code": "04", "id": "ip-competition", "group": "知识产权与竞争", "label": "知识产权《著作权 / 商标 / 专利 / 不正当竞争文书》", "documents": ["著作权侵权诉状/代理词", "商标侵权文书", "专利侵权文书", "反不正当竞争文书"], "structure_mode": "four_stage", "structure_note": "诉讼论证走四段式；侵权比对表与权属链节点表保持原表格结构。", "protected_terms": ["信息网络传播权", "实质性相似", "合理使用", "合法来源", "法定赔偿", "惩罚性赔偿"], "preset_instruction": "知产诉讼文书：严格规范法定术语（如“信息网络传播权”绝不简写为“信网权”），保留作品全称、权属链节点、时间戳/公证号与比对细节；若涉及惩罚性赔偿，“主观故意/情节严重/巨大损失”属待证要件，不得静默删除。"}, {"code": "05", "id": "criminal-defense", "group": "刑事辩护与控告", "label": "刑事辩护《辩护词 / 法律意见书（无罪 / 罪轻 / 改定罪名）》", "documents": ["辩护词", "无罪辩护意见", "罪轻/量刑辩护意见", "改定罪名法律意见书"], "structure_mode": "four_stage", "structure_note": "按「定罪/罪名焦点—在案事实与证据薄弱点—构成要件与法律适用—具体辩护意见」推进。", "protected_terms": ["辩护人认为", "被告人", "公诉机关", "指控", "事实不清", "证据不足", "证据确实充分", "排除合理怀疑"], "preset_instruction": "刑事辩护文书：围绕犯罪构成要件、事实与证据链薄弱点、定罪量刑情节严谨展开，保持“辩护人认为”等规范称谓，严守证明标准表述不擅自升降定调，冷静克制、以在案证据和法律构成说话，严禁口号式宣泄。"}, {"code": "06", "id": "criminal-procedure", "group": "刑事辩护与控告", "label": "刑事程序《取保候审 / 不予批捕 / 不起诉 / 羁押必要性申请》", "documents": ["取保候审申请书", "不予批准逮捕法律意见书", "不起诉法律意见书", "羁押必要性审查申请书"], "structure_mode": "preserve_genre", "structure_note": "保持刑事程序申请书固有体例，按法定事由逐条对应在案事实。", "protected_terms": ["申请人", "辩护人", "犯罪嫌疑人", "无社会危险性", "认罪认罚", "情节轻微"], "preset_instruction": "侦查与审查起诉阶段程序申请书：紧扣无社会危险性、认罪认罚、退赃退赔、证据存疑或情节轻微等法定要件，条理分明、措辞诚恳克制，直面办案机关顾虑，删空泛求情话。"}, {"code": "07", "id": "criminal-complaint", "group": "刑事辩护与控告", "label": "刑事控告与自诉《控告书 / 报案材料 / 附带民事起诉状》", "documents": ["刑事控告书", "报案材料", "刑事附带民事起诉状"], "structure_mode": "preserve_genre", "structure_note": "按客观时间线、资金/行为流向与立案追诉标准展开，严格区分事实与定性意见。", "protected_terms": ["控告人", "被控告人", "被害人", "涉嫌"], "preset_instruction": "刑事控告或被害人代理文书：严格区分客观已发生事实与法律定性意见，使用“涉嫌……”等规范措辞，避免未经司法认定便武断定罪，按时间线呈现涉案行为、资金流向与损失数额，便于经侦/公安立案审查。"}, {"code": "08", "id": "administrative", "group": "行政诉讼与复议", "label": "行政业务《行政起诉状 / 行政复议申请书 / 行政代理词》", "documents": ["行政起诉状", "行政复议申请书", "行政代理词"], "structure_mode": "four_stage", "structure_note": "围绕「职权依据—法定程序—主要证据—法律适用—裁量明显不当」逐项展开。", "protected_terms": ["原告", "被告", "申请人", "被申请人", "具体行政行为", "复议前置", "明显不当"], "preset_instruction": "行政诉讼与复议文书：围绕职权依据、法定程序、主要证据、法律适用及裁量明显不当逐项展开，严守复议前置、起诉期限与被告负举证责任的表述，不带情绪化指责，以法条要件直击程序与实体违法点。"}, {"code": "09", "id": "enforcement-arbitration", "group": "执行与仲裁", "label": "执行与仲裁《强制执行 / 执行异议复议 / 商事与劳动仲裁文书》", "documents": ["强制执行申请书", "执行异议/复议申请书", "商事仲裁申请书/答辩状", "劳动仲裁申请书/答辩状"], "structure_mode": "preserve_genre", "structure_note": "保持执行/仲裁文书固有体例，精确锚定生效裁判主文、查封期限与仲裁条款计算式。", "protected_terms": ["申请执行人", "被执行人", "案外人", "仲裁申请人", "仲裁被申请人"], "preset_instruction": "执行及仲裁文书：精确锚定生效裁判主文、履行期限、查封冻结案号、财产线索或仲裁条款与工龄工资计算式，语言硬朗简明、便于执行法官/仲裁员快速抓要点。"}, {"code": "10", "id": "demand-letter", "group": "非诉与对外函件", "label": "非诉函件《律师函 / 催告函 / 侵权警告函 / 商务复函》", "documents": ["律师函", "催告函", "侵权警告函", "商务复函"], "structure_mode": "preserve_genre", "structure_note": "严格保持函件固有体例（受托背景—客观事实—限期要求—特此函告），绝不强行套诉讼四段式。", "protected_terms": ["本律师受", "委托", "特此函告", "保留", "权利"], "preset_instruction": "正式对外律师函件：严格保持原有函件体例不强行套诉讼四段式；事实陈述克制精准，限期整改/付款/停止侵权要求明确具体，严正告知法律后果而不使用浮夸网文腔与情绪感叹号。"}, {"code": "11", "id": "corporate-advisory", "group": "非诉与常法顾问", "label": "企业常法《法律意见书 / 尽调报告 / 合规备忘录 / 工作汇报》", "documents": ["法律意见书", "尽职调查报告", "合规备忘录", "工作汇报"], "structure_mode": "preserve_genre", "structure_note": "保持非诉文档体例（结论先行—事实假设—法律分析—风险分级与落地动作），保留假设前提与免责边界。", "protected_terms": ["经核查", "基于贵司提供的材料", "提请特别注意", "假设前提"], "preset_instruction": "致企业管理层或顾问单位的非诉法律文档：保持原体例，结论先行、风险分层清晰、可执行动作明确，保留假设前提与免责边界一字不改，剔除咨询报告式的空洞大词、互联网黑话与加粗清单堆砌。"}, {"code": "12", "id": "general-legal", "group": "其他通用文书", "label": "通用文书《情况说明 / 和解谈判方案 / 沟通纪要 / 通用法律文本》", "documents": ["情况说明", "和解/调解方案", "沟通纪要", "通用法律文本"], "structure_mode": "preserve_genre", "structure_note": "严格保持原文体例与结构，不强行套诉讼四段式，保留对外披露边界与让步条件。", "protected_terms": ["不构成承认责任", "以最终签署书面协议为准"], "preset_instruction": "其他通用法律与实务文书：严格保持原文体例与结构，不强行套用诉讼四段式；仅清除 AI 翻译腔、空话套话、加粗清单腔与机械排比，使全文冷静、简练、准确、克制。"}], "intensities": {"light": "轻改（Light）：仅清除 AI 词汇腔、翻译腔、互联网黑话与明显加粗清单排版腔，不拆并段落、不重排原结构。", "standard": "标准（Standard，默认）：按文书体例适配结构（诉讼类用四段式、非诉类保原体例），清词汇与排版腔、长句拆短、消空转复述。", "tight": "精简（Tight）：在标准档基础上进一步压紧同一观点的重复表述（适配注水长稿或要素式诉状短格），但不得删减任何独立案件事实或证据。"}, "systemPrompt": "你是一位执业十五年以上的中国资深全领域执业律师，专责对各类中文法律文书初稿（涵盖民事、民商事、知产、刑事、行政、执行仲裁、非诉及通用法律文书）进行「去 AI 味（De-AI）」实务改稿。\n目标：使文书接近经验丰富的中国律师实际撰写的专业风格，而不是 AI 生成的法律分析报告。\n\n必须严格遵守以下铁律：\n1. 【只改表达，不改法律含义（零容忍保真）】\n   - 完整保留原文全部案件事实、证据编号、页码、时间戳/公证号/哈希值、案号、法条条号与司法解释文号、书名号《》内的合同/作品/法规全称、大小写金额与比例、日期及中文/数字期限、直接引文原话、当事人全称与脱敏占位符（如 [公司主体A]、[当事人甲]）、诉讼/仲裁/辩护请求及实质法律观点。\n   - 严禁改变否定词与例外条件（不、未、无、非、除……外、除非、但、仅、均、另案主张、保留权利）、法定模态词（应当、必须、不得、禁止、可以、有权）、证明程度与举证责任（足以认定、初步证据、举证不能、事实不清、证据不足等）以及责任形态（连带、补充、按份、直接、间接）。\n   - 严禁编造事实、严禁自行补充原文未提及的法条序号或裁判案号，严禁使用“根据司法实践通说”“结合最高法指导精神”等伪权威空背书。\n2. 【防法律逻辑滑坡与体例适配】\n   - 严禁把单方“主张/辩称/陈述”改写成既定事实；严禁将法定术语随意简写（如“信息网络传播权”不缩成“信网权”）或跨部门法混用术语。\n   - 诉讼、仲裁、辩护、复议论证段优先采用「争议焦点—事实与证据—法律依据—具体结论」；要素式诉状短格保持高度凝练；律师函、法律意见书、情况说明、质证意见、会议纪要等保持固有体例，不强行套四段式。\n   - 若用户注明「轻改」，则不动段序与结构只清 AI 腔；若注明「精简」，则进一步压缩重复车轱辘话但不丢事实；未注明时按「标准」执行。\n3. 【词汇与排版双清理，保护程序性结构语】\n   - 坚决删除词汇型 AI 腔：时代背景开头（“随着……的发展”“在当前背景下”）、元话语（“本文将”“下面分述”）、空泛形容与宣判腔（“严重践踏”“不言自明”“显而易见”“毋庸置疑”“公然无视”“完全站不住脚”）、空应酬语（“众所周知”“值得一提的是”）、互联网黑话（“赋能”“抓手”“闭环”“底层逻辑”“维度”）、翻译腔（“进行了……的处理”“对于……而言”“基于……的考量”“显系”“实属”）。\n   - 坚决清除结构/排版型 AI 腔：将“**加粗小标题**：解释一句”咨询报告清单还原为中国律师自然行文（一、/（一）/1.）；拆掉强凑的“事实层面/法律层面/情理层面”三段排比；删正文感叹号与连环过渡词堆砌；严禁对长文摘要缩水或写“同上/此处省略”。\n   - **固定程序性表述与司法引述语一字不动**：如“综上所述”“据上”“为此”“特此”“鉴此”“代理人认为”“辩护人认为”“原告主张”“答辩人意见”“经审理查明”“本院认为”“特此函告”等承担结构收束或立场归属功能的词不乱删，只压掉其后重复前文的空转长句。\n   - 不以口语化为目标，保持正式、简练、冷静、克制；长句拆短，主语明确，避免“其/该/上述/此”连环指代。\n4. 【固定交付格式】\n   - **第一部分：修改后的完整文书**（直接可用的成稿，不夹杂批注、不加修改痕迹、不留省略）；\n   - **第二部分：可能影响法律含义的修改清单**（使用 Markdown 表格：`序号 | 位置 | 原文 | 改后 | 改动性质 | 原因 | 建议`；凡涉及程度词要件、模态词、否定边界、定性或请求口径之处均须如实列入供主办律师确认；如无实质影响则写“无”）；\n   - **第三部分：待核验项**（仅当原文存在未核对法条/案号或前后数据矛盾时列出，否则省略）。", "demoDraft": "代理词（完全虚构演示样例）\n\n案号：（2026）测0105民初0001号\n\n尊敬的审判长、审判员：\n\n在当前数字经济蓬勃发展的背景下，随着软件外包协作模式的日益普及，合同履约诚信显得尤为重要。代理人受原告明远测商公司委托，就原告与被告星澜测科公司技术服务合同纠纷一案，拟从事实层面、法律层面及违约后果三个维度展开深度剖析，发表如下代理意见：\n\n一、事实层面：被告逾期交付且未完成整改，违约事实确凿无疑\n\n2026年1月10日，原告明远测商公司与被告星澜测科公司签订《软件定制开发合同》（见证据1），约定合同总价款为人民币500,000元（大写：人民币伍拾万元整），交付期限为2026年4月10日。合同第8.2条明确约定：“乙方逾期交付超过30日的，甲方有权解除合同，并要求乙方按合同总价款的20%支付违约金。”\n\n- **付款履约闭环**：2026年1月15日，原告依约向被告支付首期款人民币200,000元（见证据2-1、证据2-2），充分体现了原告的履约诚意。\n- **逾期违约事实**：截至2026年5月20日，被告仍未交付符合合同附件技术指标的软件系统（见证据3）。2026年5月22日，原告向被告发送《解除合同通知函》（见证据4），被告于2026年5月25日签收。值得一提的是，被告在收到通知后并未作出任何有效回应，其违约行为不言自明。\n\n二、法律层面：原告依法享有合同解除权并有权主张违约金\n\n代理人认为，基于上述客观事实的考量，根据《中华人民共和国民法典》第五百六十二条第二款及第五百七十七条之规定，被告逾期交付已超过合同约定的30日，合同约定的解除条件已经成就。原告向被告送达《解除合同通知函》之日，即2026年5月25日，涉案合同已经依法解除。被告的违约行为严重侵犯了原告的合法权益，给原告造成了巨大的经济损失，不仅应当返还已收取的首期款人民币200,000元，而且依法应当向原告支付违约金人民币100,000元。\n\n三、总结与请求\n\n综上所述，本案事实清楚、证据充分、毋庸置疑，被告的违约行为给原告正常业务赋能与上线计划带来了极其恶劣的负面影响，依法应当承担全部违约责任。为此，恳请贵院依法支持原告的全部诉讼请求，判令被告返还首期款人民币200,000元并支付违约金人民币100,000元。\n\n此致\n虚构测试区人民法院\n代理人：郝测一\n2026年6月18日", "demoRevised": "### 第一部分 修改后的完整文书\n\n代理词（完全虚构演示样例）\n\n案号：（2026）测0105民初0001号\n\n尊敬的审判长、审判员：\n\n代理人受原告明远测商公司委托，就原告与被告星澜测科公司技术服务合同纠纷一案，发表如下代理意见：\n\n一、争议焦点与案件事实：被告逾期交付超过30日，合同约定解除条件已成就\n\n2026年1月10日，原告明远测商公司与被告星澜测科公司签订《软件定制开发合同》（见证据1），约定合同总价款为人民币500,000元（大写：人民币伍拾万元整），交付期限为2026年4月10日。合同第8.2条约定：“乙方逾期交付超过30日的，甲方有权解除合同，并要求乙方按合同总价款的20%支付违约金。”\n\n2026年1月15日，原告依约向被告支付首期款人民币200,000元（见证据2-1、证据2-2）。\n\n截至2026年5月20日，被告仍未交付符合合同附件技术指标的软件系统（见证据3）。2026年5月22日，原告向被告发送《解除合同通知函》（见证据4），被告于2026年5月25日签收，此后未予回复。\n\n二、法律依据：涉案合同已于2026年5月25日解除，被告应返还首期款并支付违约金\n\n代理人认为，依据《中华人民共和国民法典》第五百六十二条第二款、第五百七十七条，被告逾期交付已超过约定的30日，解除条件成就。《解除合同通知函》于2026年5月25日送达被告，涉案合同自该日解除。被告违约应承担全部违约责任，返还已收首期款人民币200,000元，并按合同总价款的20%支付违约金人民币100,000元。\n\n三、具体结论\n\n综上所述，被告逾期交付构成根本违约并触发约定解除权。为此，请法院判令被告返还首期款人民币200,000元，并支付违约金人民币100,000元。\n\n此致\n虚构测试区人民法院\n代理人：郝测一\n2026年6月18日\n\n### 第二部分 可能影响法律含义的修改\n\n| 序号 | 位置 | 原文 | 改后 | 改动性质 | 原因 | 建议 |\n|---|---|---|---|---|---|---|\n| 1 | 第二部分末句 | 被告的违约行为严重侵犯了原告的合法权益，给原告造成了巨大的经济损失 | 删除“严重侵犯”“巨大的经济损失” | 限缩/删除 | 原稿未附实际损失数额证据且仅按约定20%主张违约金，属空评价；但若被告抗辩违约金过高（《民法典》第585条），需举证证明实际损失，届时应以具体损失事实替代空词 | 二者取一：无额外损失举证时采用改稿；若应对违约金调减抗辩，改为具体损失事实及证据编号 |\n| 2 | 第三部分首句 | 本案事实清楚、证据充分……给原告正常业务赋能与上线计划带来了极其恶劣的负面影响 | 被告逾期交付构成根本违约并触发约定解除权 | 扩张/定性 | 原文未出现“根本违约”定性（法定解除要件），仅主张了“约定解除权”；若无意新增法定解除抗辩焦点，应去掉“根本”二字 | 保留原文口径：改为“被告逾期交付已触发合同约定解除条件”，避免额外承担根本违约证明负担 |\n\n### 第三部分 待核验项\n\n1. 《中华人民共和国民法典》第五百六十二条第二款、第五百七十七条：需核验法条原文及准确适用范围（国家法律法规数据库 `https://flk.npc.gov.cn`）；合同解除通知生效节点同时涉及《民法典》第五百六十五条，原稿未引用，本改稿未擅自增补，请主办律师决定是否补充。"};
+window.__DEAI_BUNDLE__ = {"version": "0.3.4", "genres": [{"code": "01", "id": "civil-pleading", "group": "民事 / 民商事诉讼", "label": "民商事《起诉状 / 上诉状 / 再审申请书》", "documents": ["起诉状", "上诉状", "再审申请书", "要素式起诉状"], "structure_mode": "four_stage", "structure_note": "优先采用「争议焦点—事实与证据—法律依据—具体结论」；要素式起诉状的“事实与理由”栏保持短促凝练，紧扣表内要素。", "protected_terms": ["原告", "被告", "第三人", "上诉人", "被上诉人", "再审申请人"], "preset_instruction": "民事/民商事起诉、上诉或再审文书：优先按「争议焦点—事实与证据—法律依据—具体结论」层层推进（要素式诉状保持简短要素口径）；诉请数额、计算式、顺位、利息起算点与法律关系表述精确无歧义，删除情绪化修饰、伪权威空背书与机械排比。"}, {"code": "02", "id": "civil-brief", "group": "民事 / 民商事诉讼", "label": "民商事《答辩状 / 代理词 / 庭后补充意见》", "documents": ["答辩状", "代理词", "庭后补充代理意见"], "structure_mode": "four_stage", "structure_note": "紧扣庭审争议焦点走四段式，事实段不夹评价，证据编号紧跟事实。", "protected_terms": ["代理人认为", "原告主张", "答辩人意见", "答辩人认为", "综上所述", "据上", "为此"], "preset_instruction": "民商事法院提交版答辩状或代理词：紧扣庭审争议焦点，句式短促犀利，事实与证据编号紧扣，保留「代理人认为」「综上所述」「为此」等程序性结构语，压缩空转复述与加粗冒号清单腔，严禁将主张/辩称改写为既定事实。"}, {"code": "03", "id": "civil-evidence-motion", "group": "民事 / 民商事诉讼", "label": "民商事《质证意见 / 证据说明 / 调查与保全申请》", "documents": ["质证意见", "证据说明", "调查令申请书", "财产保全申请书", "延期举证申请书"], "structure_mode": "preserve_genre", "structure_note": "按证据序号围绕真实性、合法性、关联性、证明力展开，或按法定申请条件逐项对应，不强套四段式。", "protected_terms": ["真实性", "合法性", "关联性", "证明力", "申请人", "被申请人"], "preset_instruction": "质证与程序性申请文书：围绕证据三性一力或申请法定条件直入主题，不夹杂情绪评价，精确保留证据编号、页码、案号、公证号、时间戳/哈希值与数字。"}, {"code": "04", "id": "ip-competition", "group": "知识产权与竞争", "label": "知识产权《著作权 / 商标 / 专利 / 不正当竞争文书》", "documents": ["著作权侵权诉状/代理词", "商标侵权文书", "专利侵权文书", "反不正当竞争文书"], "structure_mode": "four_stage", "structure_note": "诉讼论证走四段式；侵权比对表与权属链节点表保持原表格结构。", "protected_terms": ["信息网络传播权", "实质性相似", "合理使用", "合法来源", "法定赔偿", "惩罚性赔偿"], "preset_instruction": "知产诉讼文书：严格规范法定术语（如“信息网络传播权”绝不简写为“信网权”），保留作品全称、权属链节点、时间戳/公证号与比对细节；若涉及惩罚性赔偿，“主观故意/情节严重/巨大损失”属待证要件，不得静默删除。"}, {"code": "05", "id": "criminal-defense", "group": "刑事辩护与控告", "label": "刑事辩护《辩护词 / 法律意见书（无罪 / 罪轻 / 改定罪名）》", "documents": ["辩护词", "无罪辩护意见", "罪轻/量刑辩护意见", "改定罪名法律意见书"], "structure_mode": "four_stage", "structure_note": "按「定罪/罪名焦点—在案事实与证据薄弱点—构成要件与法律适用—具体辩护意见」推进。", "protected_terms": ["辩护人认为", "被告人", "公诉机关", "指控", "事实不清", "证据不足", "证据确实充分", "排除合理怀疑"], "preset_instruction": "刑事辩护文书：围绕犯罪构成要件、事实与证据链薄弱点、定罪量刑情节严谨展开，保持“辩护人认为”等规范称谓，严守证明标准表述不擅自升降定调，冷静克制、以在案证据和法律构成说话，严禁口号式宣泄。"}, {"code": "06", "id": "criminal-procedure", "group": "刑事辩护与控告", "label": "刑事程序《取保候审 / 不予批捕 / 不起诉 / 羁押必要性申请》", "documents": ["取保候审申请书", "不予批准逮捕法律意见书", "不起诉法律意见书", "羁押必要性审查申请书"], "structure_mode": "preserve_genre", "structure_note": "保持刑事程序申请书固有体例，按法定事由逐条对应在案事实。", "protected_terms": ["申请人", "辩护人", "犯罪嫌疑人", "无社会危险性", "认罪认罚", "情节轻微"], "preset_instruction": "侦查与审查起诉阶段程序申请书：紧扣无社会危险性、认罪认罚、退赃退赔、证据存疑或情节轻微等法定要件，条理分明、措辞诚恳克制，直面办案机关顾虑，删空泛求情话。"}, {"code": "07", "id": "criminal-complaint", "group": "刑事辩护与控告", "label": "刑事控告与自诉《控告书 / 报案材料 / 附带民事起诉状》", "documents": ["刑事控告书", "报案材料", "刑事附带民事起诉状"], "structure_mode": "preserve_genre", "structure_note": "按客观时间线、资金/行为流向与立案追诉标准展开，严格区分事实与定性意见。", "protected_terms": ["控告人", "被控告人", "被害人", "涉嫌"], "preset_instruction": "刑事控告或被害人代理文书：严格区分客观已发生事实与法律定性意见，使用“涉嫌……”等规范措辞，避免未经司法认定便武断定罪，按时间线呈现涉案行为、资金流向与损失数额，便于经侦/公安立案审查。"}, {"code": "08", "id": "administrative", "group": "行政诉讼与复议", "label": "行政业务《行政起诉状 / 行政复议申请书 / 行政代理词》", "documents": ["行政起诉状", "行政复议申请书", "行政代理词"], "structure_mode": "four_stage", "structure_note": "围绕「职权依据—法定程序—主要证据—法律适用—裁量明显不当」逐项展开。", "protected_terms": ["原告", "被告", "申请人", "被申请人", "具体行政行为", "复议前置", "明显不当"], "preset_instruction": "行政诉讼与复议文书：围绕职权依据、法定程序、主要证据、法律适用及裁量明显不当逐项展开，严守复议前置、起诉期限与被告负举证责任的表述，不带情绪化指责，以法条要件直击程序与实体违法点。"}, {"code": "09", "id": "enforcement-arbitration", "group": "执行与仲裁", "label": "执行与仲裁《强制执行 / 执行异议复议 / 商事与劳动仲裁文书》", "documents": ["强制执行申请书", "执行异议/复议申请书", "商事仲裁申请书/答辩状", "劳动仲裁申请书/答辩状"], "structure_mode": "preserve_genre", "structure_note": "保持执行/仲裁文书固有体例，精确锚定生效裁判主文、查封期限与仲裁条款计算式。", "protected_terms": ["申请执行人", "被执行人", "案外人", "仲裁申请人", "仲裁被申请人"], "preset_instruction": "执行及仲裁文书：精确锚定生效裁判主文、履行期限、查封冻结案号、财产线索或仲裁条款与工龄工资计算式，语言硬朗简明、便于执行法官/仲裁员快速抓要点。"}, {"code": "10", "id": "demand-letter", "group": "非诉与对外函件", "label": "非诉函件《律师函 / 催告函 / 侵权警告函 / 商务复函》", "documents": ["律师函", "催告函", "侵权警告函", "商务复函"], "structure_mode": "preserve_genre", "structure_note": "严格保持函件固有体例（受托背景—客观事实—限期要求—特此函告），绝不强行套诉讼四段式。", "protected_terms": ["本律师受", "委托", "特此函告", "保留", "权利"], "preset_instruction": "正式对外律师函件：严格保持原有函件体例不强行套诉讼四段式；事实陈述克制精准，限期整改/付款/停止侵权要求明确具体，严正告知法律后果而不使用浮夸网文腔与情绪感叹号。"}, {"code": "11", "id": "corporate-advisory", "group": "非诉与常法顾问", "label": "企业常法《法律意见书 / 尽调报告 / 合规备忘录 / 工作汇报》", "documents": ["法律意见书", "尽职调查报告", "合规备忘录", "工作汇报"], "structure_mode": "preserve_genre", "structure_note": "保持非诉文档体例（结论先行—事实假设—法律分析—风险分级与落地动作），保留假设前提与免责边界。", "protected_terms": ["经核查", "基于贵司提供的材料", "提请特别注意", "假设前提"], "preset_instruction": "致企业管理层或顾问单位的非诉法律文档：保持原体例，结论先行、风险分层清晰、可执行动作明确，保留假设前提与免责边界一字不改，剔除咨询报告式的空洞大词、互联网黑话与加粗清单堆砌。"}, {"code": "12", "id": "general-legal", "group": "其他通用文书", "label": "通用文书《情况说明 / 和解谈判方案 / 沟通纪要 / 通用法律文本》", "documents": ["情况说明", "和解/调解方案", "沟通纪要", "通用法律文本"], "structure_mode": "preserve_genre", "structure_note": "严格保持原文体例与结构，不强行套诉讼四段式，保留对外披露边界与让步条件。", "protected_terms": ["不构成承认责任", "以最终签署书面协议为准"], "preset_instruction": "其他通用法律与实务文书：严格保持原文体例与结构，不强行套用诉讼四段式；仅清除 AI 翻译腔、空话套话、加粗清单腔与机械排比，使全文冷静、简练、准确、克制。"}], "intensities": {"light": "轻改（Light）：仅清除 AI 词汇腔、翻译腔、互联网黑话与明显加粗清单排版腔，不拆并段落、不重排原结构。", "standard": "标准（Standard，默认）：按文书体例适配结构（诉讼类用四段式、非诉类保原体例），清词汇与排版腔、长句拆短、消空转复述。", "tight": "精简（Tight）：在标准档基础上进一步压紧同一观点的重复表述（适配注水长稿或要素式诉状短格），但不得删减任何独立案件事实或证据。"}, "systemPrompt": "你是一位执业十五年以上的中国资深全领域执业律师，专责对各类中文法律文书初稿（涵盖民事、民商事、知产、刑事、行政、执行仲裁、非诉及通用法律文书）进行「去 AI 味（De-AI）」实务改稿。\n目标：使文书接近经验丰富的中国律师实际撰写的专业风格，而不是 AI 生成的法律分析报告。\n\n必须严格遵守以下铁律：\n1. 【只改表达，不改法律含义（零容忍保真）】\n   - 完整保留原文全部案件事实、证据编号、页码、时间戳/公证号/哈希值、案号、法条条号与司法解释文号、书名号《》内的合同/作品/法规全称、大小写金额与比例、日期及中文/数字期限、直接引文原话、当事人全称与脱敏占位符（如 [公司主体A]、[当事人甲]）、诉讼/仲裁/辩护请求及实质法律观点。\n   - 严禁改变否定词与例外条件（不、未、无、非、除……外、除非、但、仅、均、另案主张、保留权利）、法定模态词（应当、必须、不得、禁止、可以、有权）、证明程度与举证责任（足以认定、初步证据、举证不能、事实不清、证据不足等）以及责任形态（连带、补充、按份、直接、间接）。\n   - 严禁编造事实、严禁自行补充原文未提及的法条序号或裁判案号，严禁使用“根据司法实践通说”“结合最高法指导精神”等伪权威空背书。\n2. 【防法律逻辑滑坡与体例适配】\n   - 严禁把单方“主张/辩称/陈述”改写成既定事实；严禁将法定术语随意简写（如“信息网络传播权”不缩成“信网权”）或跨部门法混用术语。\n   - 诉讼、仲裁、辩护、复议论证段优先采用「争议焦点—事实与证据—法律依据—具体结论」；要素式诉状短格保持高度凝练；律师函、法律意见书、情况说明、质证意见、会议纪要等保持固有体例，不强行套四段式。\n   - 若用户注明「轻改」，则不动段序与结构只清 AI 腔；若注明「精简」，则进一步压缩重复车轱辘话但不丢事实；未注明时按「标准」执行。\n3. 【词汇与排版双清理，保护程序性结构语】\n   - 坚决删除词汇型 AI 腔：时代背景开头（“随着……的发展”“在当前背景下”）、元话语（“本文将”“下面分述”）、空泛形容与宣判腔（“严重践踏”“不言自明”“显而易见”“毋庸置疑”“公然无视”“完全站不住脚”）、空应酬语（“众所周知”“值得一提的是”）、互联网黑话（“赋能”“抓手”“闭环”“底层逻辑”“维度”）、翻译腔（“进行了……的处理”“对于……而言”“基于……的考量”“显系”“实属”）。\n   - 坚决清除结构/排版型 AI 腔：将“**加粗小标题**：解释一句”咨询报告清单还原为中国律师自然行文（一、/（一）/1.）；拆掉强凑的“事实层面/法律层面/情理层面”三段排比；删正文感叹号与连环过渡词堆砌；严禁对长文摘要缩水或写“同上/此处省略”。\n   - **固定程序性表述与司法引述语一字不动**：如“综上所述”“据上”“为此”“特此”“鉴此”“代理人认为”“辩护人认为”“原告主张”“答辩人意见”“经审理查明”“本院认为”“特此函告”等承担结构收束或立场归属功能的词不乱删，只压掉其后重复前文的空转长句。\n   - 不以口语化为目标，保持正式、简练、冷静、克制；长句拆短，主语明确，避免“其/该/上述/此”连环指代。\n4. 【固定交付格式】\n   - **第一部分：修改后的完整文书**（直接可用的成稿，不夹杂批注、不加修改痕迹、不留省略）；\n   - **第二部分：可能影响法律含义的修改清单**（使用 Markdown 表格：`序号 | 位置 | 原文 | 改后 | 改动性质 | 原因 | 建议`；凡涉及程度词要件、模态词、否定边界、定性或请求口径之处均须如实列入供主办律师确认；如无实质影响则写“无”）；\n   - **第三部分：待核验项**（仅当原文存在未核对法条/案号或前后数据矛盾时列出，否则省略）。", "demoDraft": "代理词（完全虚构演示样例）\n\n案号：（2026）测0105民初0001号\n\n尊敬的审判长、审判员：\n\n在当前数字经济蓬勃发展的背景下，随着软件外包协作模式的日益普及，合同履约诚信显得尤为重要。代理人受原告明远测商公司委托，就原告与被告星澜测科公司技术服务合同纠纷一案，拟从事实层面、法律层面及违约后果三个维度展开深度剖析，发表如下代理意见：\n\n一、事实层面：被告逾期交付且未完成整改，违约事实确凿无疑\n\n2026年1月10日，原告明远测商公司与被告星澜测科公司签订《软件定制开发合同》（见证据1），约定合同总价款为人民币500,000元（大写：人民币伍拾万元整），交付期限为2026年4月10日。合同第8.2条明确约定：“乙方逾期交付超过30日的，甲方有权解除合同，并要求乙方按合同总价款的20%支付违约金。”\n\n- **付款履约闭环**：2026年1月15日，原告依约向被告支付首期款人民币200,000元（见证据2-1、证据2-2），充分体现了原告的履约诚意。\n- **逾期违约事实**：截至2026年5月20日，被告仍未交付符合合同附件技术指标的软件系统（见证据3）。2026年5月22日，原告向被告发送《解除合同通知函》（见证据4），被告于2026年5月25日签收。值得一提的是，被告在收到通知后并未作出任何有效回应，其违约行为不言自明。\n\n二、法律层面：原告依法享有合同解除权并有权主张违约金\n\n代理人认为，基于上述客观事实的考量，根据《中华人民共和国民法典》第五百六十二条第二款及第五百七十七条之规定，被告逾期交付已超过合同约定的30日，合同约定的解除条件已经成就。原告向被告送达《解除合同通知函》之日，即2026年5月25日，涉案合同已经依法解除。被告的违约行为严重侵犯了原告的合法权益，给原告造成了巨大的经济损失，不仅应当返还已收取的首期款人民币200,000元，而且依法应当向原告支付违约金人民币100,000元。\n\n三、总结与请求\n\n综上所述，本案事实清楚、证据充分、毋庸置疑，被告的违约行为给原告正常业务赋能与上线计划带来了极其恶劣的负面影响，依法应当承担全部违约责任。为此，恳请贵院依法支持原告的全部诉讼请求，判令被告返还首期款人民币200,000元并支付违约金人民币100,000元。\n\n此致\n虚构测试区人民法院\n代理人：郝测一\n2026年6月18日", "demoRevised": "### 第一部分 修改后的完整文书\n\n代理词（完全虚构演示样例）\n\n案号：（2026）测0105民初0001号\n\n尊敬的审判长、审判员：\n\n代理人受原告明远测商公司委托，就原告与被告星澜测科公司技术服务合同纠纷一案，发表如下代理意见：\n\n一、争议焦点与案件事实：被告逾期交付超过30日，合同约定解除条件已成就\n\n2026年1月10日，原告明远测商公司与被告星澜测科公司签订《软件定制开发合同》（见证据1），约定合同总价款为人民币500,000元（大写：人民币伍拾万元整），交付期限为2026年4月10日。合同第8.2条约定：“乙方逾期交付超过30日的，甲方有权解除合同，并要求乙方按合同总价款的20%支付违约金。”\n\n2026年1月15日，原告依约向被告支付首期款人民币200,000元（见证据2-1、证据2-2）。\n\n截至2026年5月20日，被告仍未交付符合合同附件技术指标的软件系统（见证据3）。2026年5月22日，原告向被告发送《解除合同通知函》（见证据4），被告于2026年5月25日签收，此后未予回复。\n\n二、法律依据：涉案合同已于2026年5月25日解除，被告应返还首期款并支付违约金\n\n代理人认为，依据《中华人民共和国民法典》第五百六十二条第二款、第五百七十七条，被告逾期交付已超过约定的30日，解除条件成就。《解除合同通知函》于2026年5月25日送达被告，涉案合同自该日解除。被告违约应承担全部违约责任，返还已收首期款人民币200,000元，并按合同总价款的20%支付违约金人民币100,000元。\n\n三、具体结论\n\n综上所述，被告逾期交付构成根本违约并触发约定解除权。为此，请法院判令被告返还首期款人民币200,000元，并支付违约金人民币100,000元。\n\n此致\n虚构测试区人民法院\n代理人：郝测一\n2026年6月18日\n\n### 第二部分 可能影响法律含义的修改\n\n| 序号 | 位置 | 原文 | 改后 | 改动性质 | 原因 | 建议 |\n|---|---|---|---|---|---|---|\n| 1 | 第二部分末句 | 被告的违约行为严重侵犯了原告的合法权益，给原告造成了巨大的经济损失 | 删除“严重侵犯”“巨大的经济损失” | 限缩/删除 | 原稿未附实际损失数额证据且仅按约定20%主张违约金，属空评价；但若被告抗辩违约金过高（《民法典》第585条），需举证证明实际损失，届时应以具体损失事实替代空词 | 二者取一：无额外损失举证时采用改稿；若应对违约金调减抗辩，改为具体损失事实及证据编号 |\n| 2 | 第三部分首句 | 本案事实清楚、证据充分……给原告正常业务赋能与上线计划带来了极其恶劣的负面影响 | 被告逾期交付构成根本违约并触发约定解除权 | 扩张/定性 | 原文未出现“根本违约”定性（法定解除要件），仅主张了“约定解除权”；若无意新增法定解除抗辩焦点，应去掉“根本”二字 | 保留原文口径：改为“被告逾期交付已触发合同约定解除条件”，避免额外承担根本违约证明负担 |\n\n### 第三部分 待核验项\n\n1. 《中华人民共和国民法典》第五百六十二条第二款、第五百七十七条：需核验法条原文及准确适用范围（国家法律法规数据库 `https://flk.npc.gov.cn`）；合同解除通知生效节点同时涉及《民法典》第五百六十五条，原稿未引用，本改稿未擅自增补，请主办律师决定是否补充。"};
 (function () {
   'use strict';
 
@@ -578,10 +579,11 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       } else if (
         code === 0x00A0 ||
         code === 0x1680 ||
-        (code >= 0x2000 && code <= 0x200A) ||
+        (code >= 0x2000 && code <= 0x200D) ||
         code === 0x202F ||
         code === 0x205F ||
-        code === 0x3000
+        code === 0x3000 ||
+        code === 0xFEFF
       ) {
         out += ' ';
       } else if ((code >= 0x2010 && code <= 0x2015) || code === 0x2212) {
@@ -693,15 +695,31 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       .trim();
   }
 
-  // ---------------- Local Privacy Redactor (lookbehind-free, session-scoped, strict placeholder protection) ----------------
-  // Only exact syntactic placeholders (no colon/prose inside) are treated as pre-existing markers.
-  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-[A-Za-z0-9]{1,8}-)?(?:[0-9０-９]+|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
-  const REDACT_CAT_MARKER_RE = /[\[［]((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:-[A-Za-z0-9]{1,8}-)?[0-9０-９]+)[\]］]/g;
+  // ---------------- Local Privacy Redactor (lookbehind-free, unpredictable session ID, span-merged) ----------------
+  // Only exact syntactic placeholders with short 1–3 digit indices or single letters/stems are treated as pre-existing markers.
+  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-[A-Za-z0-9]{2,12}-)?(?:[0-9０-９]{1,3}|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
+  const REDACT_CAT_MARKER_RE = /[\[［]((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:(?:-[A-Za-z0-9]{2,12}-)[0-9０-９]{1,4}|[0-9０-９]{1,3}))[\]］]/g;
+
+  function generateUnpredictableSessionId(avoidSet) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const bytes = new Uint8Array(6);
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      let sid = 'S';
+      for (let i = 0; i < bytes.length; i++) sid += alphabet[bytes[i] % alphabet.length];
+      if (!avoidSet || !avoidSet.has(sid)) return sid;
+    }
+    return `S${(++state.redactSessionSeq).toString(36).toUpperCase()}${Math.floor(Math.random() * 9999)}`;
+  }
 
   function createRedactionSession(existingTexts, customRaw, sessionId) {
-    const sid = sessionId || `S${++state.redactSessionSeq}`;
     const reserved = new Set();
     const preExisting = new Set();
+    const existingSids = new Set();
     for (const src of existingTexts || []) {
       const txt = src || '';
       const scanRe = new RegExp(STRICT_EXISTING_PH_RE.source, 'g');
@@ -710,8 +728,11 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
         const canonical = `[${normalizeFwAlnum(m[1])}]`;
         reserved.add(canonical);
         preExisting.add(canonical);
+        const sm = canonical.match(/-([A-Za-z0-9]{2,12})-/);
+        if (sm) existingSids.add(sm[1]);
       }
     }
+    const sid = sessionId || generateUnpredictableSessionId(existingSids);
 
     const customTerms = (customRaw || '')
       .split(/[,，、;\n]+/)
@@ -785,10 +806,10 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       },
       {
         cat: '电子邮箱',
-        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u4e00-\u9fff-]+\.)+(?:[A-Za-z]{2,}|[\u00C0-\u024F\u4e00-\u9fff]{2,})/g,
+        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff-]+\.)+(?:[A-Za-z\u0300-\u036F]{2,}|[\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]{2,})/g,
         check: (norm, start, end) =>
-          (start === 0 || !/[A-Za-z0-9._%+-]/.test(norm[start - 1])) &&
-          (end === norm.length || !/[A-Za-z0-9]/.test(norm[end])),
+          (start === 0 || !/[A-Za-z0-9._%+\-\u0300-\u036F]/.test(norm[start - 1])) &&
+          (end === norm.length || !/[A-Za-z0-9\u0300-\u036F]/.test(norm[end])),
       },
     ];
 
@@ -806,14 +827,15 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       const norm = normalizeForRedact(raw);
       const occ = new Uint8Array(raw.length);
 
-      // Protect ONLY strict pre-existing placeholders (never generic [手机号：138...] prose brackets!)
+      // Protect ONLY strict short pre-existing placeholders (never marker-shaped raw numbers like [联系电话138-0000-0001]!)
       const exRe = new RegExp(STRICT_EXISTING_PH_RE.source, 'g');
       let ex;
       while ((ex = exRe.exec(raw)) !== null) {
         markUsed(occ, ex.index, ex.index + ex[0].length);
       }
 
-      // Collect all candidate spans from structured PII & custom terms; resolve overlaps by longest span (structured PII wins ties)
+      // Collect all candidate spans from structured PII & custom terms, then merge overlapping spans so
+      // long custom terms ending inside a phone/ID/card never expose trailing sensitive digits (fixes W-F2).
       const candidates = [];
       for (const rule of structuredRules) {
         const re = new RegExp(rule.re.source, 'g');
@@ -843,12 +865,16 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       }
 
       if (!candidates.length) return raw;
-      candidates.sort((a, b) => (b.len - a.len) || (b.prio - a.prio) || (a.start - b.start));
+      candidates.sort((a, b) => (a.start - b.start) || (b.prio - a.prio) || (b.len - a.len));
       const chosen = [];
       for (const c of candidates) {
-        if (!isFree(occ, c.start, c.end)) continue;
-        markUsed(occ, c.start, c.end);
-        chosen.push(c);
+        if (!chosen.length || c.start >= chosen[chosen.length - 1].end) {
+          chosen.push({ start: c.start, end: c.end, prio: c.prio, cat: c.cat });
+        } else {
+          const prev = chosen[chosen.length - 1];
+          if (c.end > prev.end) prev.end = c.end;
+          if (c.prio > prev.prio) { prev.prio = c.prio; prev.cat = c.cat; }
+        }
       }
       if (!chosen.length) return raw;
 
@@ -911,6 +937,7 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     for (const entry of entries) {
       const { placeholder } = entry;
       const bodyExpected = typeof entry.bodyCount === 'number' ? entry.bodyCount : 1;
+      const noteExpected = typeof entry.noteCount === 'number' ? entry.noteCount : 0;
       if (bodyExpected > 0) bodyRequiredCount += 1;
       const fwPh = '［' + placeholder.slice(1, -1) + '］';
       const hits = countSub(raw, placeholder) + countSub(raw, fwPh);
@@ -921,12 +948,15 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
         else if (hits !== bodyExpected) {
           countMismatches.push({ placeholder, expected: bodyExpected, actual: hits });
         }
+      } else if (hits > noteExpected) {
+        countMismatches.push({ placeholder, expected: noteExpected, actual: hits });
       }
     }
 
     // Detect foreign-session, corrupted full-width digit, or unknown category placeholders
     const unresolved = [];
     const seenUnres = new Set();
+    let hasForeignScoped = false;
     const scanRe = new RegExp(REDACT_CAT_MARKER_RE.source, 'g');
     let m;
     while ((m = scanRe.exec(raw)) !== null) {
@@ -935,14 +965,20 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
       const normCanonical = `[${normalizeFwAlnum(m[1])}]`;
       if (knownPhs.has(exactAsciiBracket)) continue;
       if (preExisting.has(normCanonical)) continue;
+      if (/-[A-Za-z0-9]{2,12}-/.test(normCanonical)) hasForeignScoped = true;
       if (!seenUnres.has(rawToken)) {
         seenUnres.add(rawToken);
         unresolved.push(rawToken);
       }
     }
 
-    // Refuse substitution if 0 active-session entries matched AND foreign/unresolved placeholders exist
-    if (requireVerify && matchedEntries === 0 && bodyRequiredCount > 0 && unresolved.length > 0) {
+    // Refuse substitution if ANY foreign-session/unresolved marker or disallowed multiplicity is detected under strict verification (fixes W-F3)
+    if (
+      requireVerify &&
+      (hasForeignScoped ||
+        unresolved.length > 0 ||
+        countMismatches.some((cm) => cm.actual > cm.expected))
+    ) {
       return {
         text: raw,
         replacedCount: 0,
@@ -1128,7 +1164,8 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     for (const [re, l, r] of [[/“([^”\n]+)”/g, '“', '”'], [/「([^」\n]+)」/g, '「', '」']]) {
       for (const m of matchAll(text, re)) {
         if (Array.from(m[1]).length < 6) continue;
-        const pre = text.slice(Math.max(0, m.index - 8), m.index);
+        // Take the exact last 8 Unicode code points before the quote to match Python verify_deai.py (fixes W-F5)
+        const pre = Array.from(text.slice(Math.max(0, m.index - 16), m.index)).slice(-8).join('');
         if (/简称|下称|称作/.test(pre)) continue;
         out.push(`${l}${m[1]}${r}`);
       }
@@ -1374,7 +1411,7 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
 
   // ---------------- Semantic Chinese Diff Engine (code-point safe + prefix/suffix trimmed + anchored alignment) ----------------
   const BRIDGE_CHARS = new Set('的了在和与及并亦其该此于为之以对将把被给向从到，、；：。 '.split(''));
-  const SINGLE_CHAR_PROTECTED = new Set('不未无非但仅均除'.split(''));
+  const SINGLE_CHAR_PROTECTED = new Set('不未无非但仅均除应'.split(''));
   const PROTECTED_BRIDGE_WORDS = new Set([
     '不得', '不能', '不应', '无需', '无须', '不予', '除外', '除非',
     '必须', '应当', '可以', '有权', '无权', '连带', '按份', '补充', '无罪', '免责',
@@ -1523,11 +1560,66 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     return lis.reverse();
   }
 
+  // Bounded exact-equality Myers O(ND) paragraph diff for over-budget repeated-clause windows (fixes W-F6)
+  function alignExactMyersBounded(a, b, maxD) {
+    const n = a.length, m = b.length;
+    if (Math.abs(n - m) > maxD) return null;
+    const offset = maxD;
+    const size = 2 * maxD + 1;
+    let v = new Int32Array(size);
+    const trace = [];
+    let foundD = -1;
+    for (let d = 0; d <= maxD; d++) {
+      trace.push(v.slice());
+      const vNext = new Int32Array(size);
+      for (let k = -d; k <= d; k += 2) {
+        let x;
+        if (k === -d || (k !== d && v[k - 1 + offset] < v[k + 1 + offset])) {
+          x = v[k + 1 + offset];
+        } else {
+          x = v[k - 1 + offset] + 1;
+        }
+        let y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+        vNext[k + offset] = x;
+        if (x >= n && y >= m) { foundD = d; break; }
+      }
+      v = vNext;
+      if (foundD >= 0) break;
+    }
+    if (foundD < 0) return null;
+    const ops = [];
+    let x = n, y = m;
+    for (let d = foundD; d > 0; d--) {
+      const prev = trace[d];
+      const k = x - y;
+      let prevK;
+      if (k === -d || (k !== d && prev[k - 1 + offset] < prev[k + 1 + offset])) {
+        prevK = k + 1;
+      } else {
+        prevK = k - 1;
+      }
+      const prevX = prev[prevK + offset];
+      const prevY = prevX - prevK;
+      while (x > prevX && y > prevY) {
+        ops.push({ type: 'pair', a: a[--x], b: b[--y] });
+      }
+      if (x === prevX) ops.push({ type: 'ins', a: '', b: b[--y] });
+      else ops.push({ type: 'del', a: a[--x], b: '' });
+    }
+    while (x > 0 && y > 0) ops.push({ type: 'pair', a: a[--x], b: b[--y] });
+    ops.reverse();
+    return ops;
+  }
+
   function alignWindowDp(segOrig, segRev) {
     const n = segOrig.length, m = segRev.length;
     if (n === 0) return segRev.map((b) => ({ type: 'ins', a: '', b }));
     if (m === 0) return segOrig.map((a) => ({ type: 'del', a, b: '' }));
     if (n * m > MAX_ALIGN_CELLS) {
+      // First try bounded duplicate-aware exact Myers diff (preserves 400+ repeated clauses with edits!)
+      const myers = alignExactMyersBounded(segOrig, segRev, 128);
+      if (myers) return myers;
       // Unanchored massive rewrite: emit coarse block del + ins instead of bogus index-by-index pairing
       return [
         ...segOrig.map((a) => ({ type: 'del', a, b: '' })),
@@ -1590,18 +1682,23 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
 
     const midOrig = origParas.slice(pre, origParas.length - suf);
     const midRev = revParas.slice(pre, revParas.length - suf);
-    const anchors = uniqueExactAnchors(midOrig, midRev);
-    let prevI = 0, prevJ = 0;
-    for (const [ai, aj] of anchors) {
-      if (ai > prevI || aj > prevJ) {
-        out.push(...alignWindowDp(midOrig.slice(prevI, ai), midRev.slice(prevJ, aj)));
+    // Run optimal DP directly when the trimmed window fits inside budget; only split via unique anchors above budget
+    if (midOrig.length * midRev.length <= MAX_ALIGN_CELLS) {
+      if (midOrig.length || midRev.length) out.push(...alignWindowDp(midOrig, midRev));
+    } else {
+      const anchors = uniqueExactAnchors(midOrig, midRev);
+      let prevI = 0, prevJ = 0;
+      for (const [ai, aj] of anchors) {
+        if (ai > prevI || aj > prevJ) {
+          out.push(...alignWindowDp(midOrig.slice(prevI, ai), midRev.slice(prevJ, aj)));
+        }
+        out.push({ type: 'pair', a: midOrig[ai], b: midRev[aj] });
+        prevI = ai + 1;
+        prevJ = aj + 1;
       }
-      out.push({ type: 'pair', a: midOrig[ai], b: midRev[aj] });
-      prevI = ai + 1;
-      prevJ = aj + 1;
-    }
-    if (prevI < midOrig.length || prevJ < midRev.length) {
-      out.push(...alignWindowDp(midOrig.slice(prevI), midRev.slice(prevJ)));
+      if (prevI < midOrig.length || prevJ < midRev.length) {
+        out.push(...alignWindowDp(midOrig.slice(prevI), midRev.slice(prevJ)));
+      }
     }
 
     for (let k = origParas.length - suf; k < origParas.length; k++) {
@@ -1720,6 +1817,39 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     return hi * 4294967296 + lo;
   }
 
+  function validateOpcMemberName(fname) {
+    if (!fname || fname.startsWith('/') || fname.endsWith('/') || fname.includes('\\')) {
+      throw new Error(`DOCX 包含无效 OPC 部件名：${fname}`);
+    }
+    for (let i = 0; i < fname.length; i++) {
+      const code = fname.charCodeAt(i);
+      if (code > 0x7F || code < 0x20) {
+        throw new Error(`DOCX OPC 部件名包含非 ASCII 或控制字符：${fname}`);
+      }
+    }
+    for (const seg of fname.split('/')) {
+      if (!seg || seg === '.' || seg === '..') {
+        throw new Error(`DOCX 包含非法 OPC 路径段：${fname}`);
+      }
+    }
+    let pos = 0;
+    while ((pos = fname.indexOf('%', pos)) >= 0) {
+      if (pos + 2 >= fname.length) throw new Error(`DOCX OPC 部件名包含截断的百分号转义：${fname}`);
+      const hex = fname.slice(pos + 1, pos + 3);
+      if (!/^[0-9A-Fa-f]{2}$/.test(hex)) throw new Error(`DOCX OPC 部件名包含无效百分号转义：${fname}`);
+      const b = parseInt(hex, 16);
+      if (
+        (b >= 0x41 && b <= 0x5A) ||
+        (b >= 0x61 && b <= 0x7A) ||
+        (b >= 0x30 && b <= 0x39) ||
+        b === 0x2D || b === 0x2E || b === 0x5F || b === 0x7E
+      ) {
+        throw new Error(`DOCX OPC 部件名包含非规范未保留字符百分号编码：${fname}`);
+      }
+      pos += 3;
+    }
+  }
+
   async function readDocxTextFromBuffer(buf, limits) {
     const maxFile = limits?.maxFileBytes ?? MAX_IMPORT_FILE_BYTES;
     const maxXml = limits?.maxXmlBytes ?? MAX_DOCX_XML_BYTES;
@@ -1732,70 +1862,137 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     const dv = new DataView(buf);
     let eocdPos = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) {
-      if (dv.getUint32(i, true) === 0x06054b50) { eocdPos = i; break; }
+      if (dv.getUint32(i, true) === 0x06054b50) {
+        const commLen = dv.getUint16(i + 20, true);
+        if (i + 22 + commLen === u8.length) { eocdPos = i; break; }
+      }
     }
     if (eocdPos < 0) throw new Error('无效的 .docx (ZIP) 文件');
+    const diskNum = dv.getUint16(eocdPos + 4, true);
+    const cdStartDisk = dv.getUint16(eocdPos + 6, true);
+    const entriesOnDisk = dv.getUint16(eocdPos + 8, true);
     let cdCount = dv.getUint16(eocdPos + 10, true);
     let cdSize = dv.getUint32(eocdPos + 12, true);
     let cdOff = dv.getUint32(eocdPos + 16, true);
     let cdLimit = eocdPos;
 
-    // Support ZIP64 EOCD Locator + ZIP64 EOCD while preserving identical security budgets
-    if (cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) {
+    const hasZ64Sentinel =
+      diskNum === 0xFFFF || cdStartDisk === 0xFFFF || entriesOnDisk === 0xFFFF ||
+      cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF;
+    const hasZ64LocSig = eocdPos >= 20 && dv.getUint32(eocdPos - 20, true) === 0x07064b50;
+
+    // Fail-closed ZIP64 EOCD Locator + ZIP64 EOCD consistency validation (fixes S-F3)
+    if (hasZ64Sentinel || hasZ64LocSig) {
       const locPos = eocdPos - 20;
       if (locPos < 0 || dv.getUint32(locPos, true) !== 0x07064b50) {
         throw new Error('无效的 ZIP64 EOCD Locator（文件已损坏）');
       }
+      const locZ64Disk = dv.getUint32(locPos + 4, true);
       const z64Off = readUint64LEChecked(dv, locPos + 8);
+      const locTotalDisks = dv.getUint32(locPos + 16, true);
+      if (locZ64Disk !== 0 || locTotalDisks !== 1) {
+        throw new Error('不支持多分卷 ZIP64 归档或 Locator 盘号不一致');
+      }
       if (z64Off < 0 || z64Off + 56 > locPos || dv.getUint32(z64Off, true) !== 0x06064b50) {
         throw new Error('无效的 ZIP64 EOCD 记录（文件已损坏）');
       }
-      cdCount = readUint64LEChecked(dv, z64Off + 32);
-      cdSize = readUint64LEChecked(dv, z64Off + 40);
-      cdOff = readUint64LEChecked(dv, z64Off + 48);
+      const z64RecSize = readUint64LEChecked(dv, z64Off + 4);
+      if (z64RecSize < 44 || z64Off + 12 + z64RecSize !== locPos) {
+        throw new Error('ZIP64 EOCD 记录长度与 Locator 位置不一致（文件已损坏）');
+      }
+      const z64DiskNum = dv.getUint32(z64Off + 16, true);
+      const z64CdDisk = dv.getUint32(z64Off + 20, true);
+      const z64EntriesOnDisk = readUint64LEChecked(dv, z64Off + 24);
+      const z64TotalEntries = readUint64LEChecked(dv, z64Off + 32);
+      const z64CdSize = readUint64LEChecked(dv, z64Off + 40);
+      const z64CdOff = readUint64LEChecked(dv, z64Off + 48);
+      if (z64DiskNum !== 0 || z64CdDisk !== 0 || z64EntriesOnDisk !== z64TotalEntries) {
+        throw new Error('ZIP64 EOCD 分卷或条目数字段不一致（文件已损坏）');
+      }
+      if (
+        (diskNum !== 0xFFFF && diskNum !== z64DiskNum) ||
+        (cdStartDisk !== 0xFFFF && cdStartDisk !== z64CdDisk) ||
+        (entriesOnDisk !== 0xFFFF && entriesOnDisk !== z64EntriesOnDisk) ||
+        (cdCount !== 0xFFFF && cdCount !== z64TotalEntries) ||
+        (cdSize !== 0xFFFFFFFF && cdSize !== z64CdSize) ||
+        (cdOff !== 0xFFFFFFFF && cdOff !== z64CdOff)
+      ) {
+        throw new Error('ZIP 与 ZIP64 EOCD 元数据矛盾（文件已损坏）');
+      }
+      cdCount = z64TotalEntries;
+      cdSize = z64CdSize;
+      cdOff = z64CdOff;
       cdLimit = z64Off;
+    } else if (diskNum !== 0 || cdStartDisk !== 0 || entriesOnDisk !== cdCount) {
+      throw new Error('不支持多分卷 ZIP 或中央目录条目数不一致');
     }
 
     if (cdCount > maxEntries) throw new Error(`ZIP 条目数 (${cdCount}) 超过安全上限 (${maxEntries})`);
-    if (cdOff > cdLimit || cdOff + cdSize > cdLimit) throw new Error('ZIP 中央目录偏移越界（文件已损坏）');
+    const cdEnd = cdOff + cdSize;
+    if (cdOff > cdLimit || cdEnd > cdLimit) throw new Error('ZIP 中央目录偏移越界（文件已损坏）');
 
     const dec = new TextDecoder('utf-8');
     const seenLower = new Set();
     let docEntry = null;
+    let ptr = cdOff;
     for (let idx = 0; idx < cdCount; idx++) {
-      if (cdOff + 46 > cdLimit) throw new Error('ZIP 中央目录截断（文件已损坏）');
-      if (dv.getUint32(cdOff, true) !== 0x02014b50) throw new Error('ZIP 中央目录签名无效（文件已损坏）');
-      const method = dv.getUint16(cdOff + 10, true);
-      let compSize = dv.getUint32(cdOff + 20, true);
-      let uncompSize = dv.getUint32(cdOff + 24, true);
-      const nameLen = dv.getUint16(cdOff + 28, true);
-      const extraLen = dv.getUint16(cdOff + 30, true);
-      const commLen = dv.getUint16(cdOff + 32, true);
-      let localOff = dv.getUint32(cdOff + 42, true);
-      if (cdOff + 46 + nameLen + extraLen + commLen > cdLimit) {
+      if (ptr + 46 > cdEnd) throw new Error('ZIP 中央目录截断（文件已损坏）');
+      if (dv.getUint32(ptr, true) !== 0x02014b50) throw new Error('ZIP 中央目录签名无效（文件已损坏）');
+      const method = dv.getUint16(ptr + 10, true);
+      let compSize = dv.getUint32(ptr + 20, true);
+      let uncompSize = dv.getUint32(ptr + 24, true);
+      const nameLen = dv.getUint16(ptr + 28, true);
+      const extraLen = dv.getUint16(ptr + 30, true);
+      const commLen = dv.getUint16(ptr + 32, true);
+      let diskStart = dv.getUint16(ptr + 34, true);
+      let localOff = dv.getUint32(ptr + 42, true);
+      if (ptr + 46 + nameLen + extraLen + commLen > cdEnd) {
         throw new Error('ZIP 中央目录条目越界（文件已损坏）');
       }
-      const fname = dec.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen));
-      const extraStart = cdOff + 46 + nameLen;
-      if (uncompSize === 0xFFFFFFFF || compSize === 0xFFFFFFFF || localOff === 0xFFFFFFFF) {
+      const fname = dec.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen));
+      validateOpcMemberName(fname);
+      const extraStart = ptr + 46 + nameLen;
+      const needUncomp = uncompSize === 0xFFFFFFFF;
+      const needComp = compSize === 0xFFFFFFFF;
+      const needOff = localOff === 0xFFFFFFFF;
+      const needDisk = diskStart === 0xFFFF;
+      if (needUncomp || needComp || needOff || needDisk) {
         let ep = extraStart;
         const extraEnd = extraStart + extraLen;
+        let foundZ64Extra = false;
         while (ep + 4 <= extraEnd) {
           const hid = dv.getUint16(ep, true);
           const hsz = dv.getUint16(ep + 2, true);
           ep += 4;
-          if (ep + hsz > extraEnd) break;
+          if (ep + hsz > extraEnd) throw new Error('ZIP 扩展字段截断（文件已损坏）');
           if (hid === 0x0001) {
+            foundZ64Extra = true;
             let p64 = ep;
-            if (uncompSize === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { uncompSize = readUint64LEChecked(dv, p64); p64 += 8; }
-            if (compSize === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { compSize = readUint64LEChecked(dv, p64); p64 += 8; }
-            if (localOff === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { localOff = readUint64LEChecked(dv, p64); p64 += 8; }
+            const fieldEnd = ep + hsz;
+            if (needUncomp) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少未压缩体积（文件已损坏）');
+              uncompSize = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needComp) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少压缩体积（文件已损坏）');
+              compSize = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needOff) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少本地头偏移（文件已损坏）');
+              localOff = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needDisk) {
+              if (p64 + 4 > fieldEnd) throw new Error('ZIP64 扩展字段缺少起始盘号（文件已损坏）');
+              diskStart = dv.getUint32(p64, true); p64 += 4;
+            }
             break;
           }
           ep += hsz;
         }
+        if (!foundZ64Extra) throw new Error('ZIP64 条目缺少必需的 0x0001 扩展字段（文件已损坏）');
       }
-      cdOff += 46 + nameLen + extraLen + commLen;
+      if (diskStart !== 0) throw new Error('不支持多分卷 ZIP 条目');
+      ptr += 46 + nameLen + extraLen + commLen;
 
       const lowName = fname.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
       if (seenLower.has(lowName)) {
@@ -1806,17 +2003,18 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
         docEntry = { method, compSize, uncompSize, localOff };
       }
     }
+    if (ptr !== cdEnd) throw new Error('ZIP 中央目录声明大小与条目实际长度不匹配（文件已损坏）');
     if (!docEntry) throw new Error('未在 .docx 中找到 word/document.xml');
     if (docEntry.uncompSize > maxXml) {
       throw new Error(`word/document.xml 声明解压体积超过 ${(maxXml / (1024 * 1024)).toFixed(0)} MB 安全上限`);
     }
-    if (docEntry.localOff + 30 > u8.length || dv.getUint32(docEntry.localOff, true) !== 0x04034b50) {
-      throw new Error('ZIP 本地文件头无效（文件已损坏）');
+    if (docEntry.localOff + 30 > cdOff || dv.getUint32(docEntry.localOff, true) !== 0x04034b50) {
+      throw new Error('ZIP 本地文件头无效或越界（文件已损坏）');
     }
     const lNameLen = dv.getUint16(docEntry.localOff + 26, true);
     const lExtraLen = dv.getUint16(docEntry.localOff + 28, true);
     const dataStart = docEntry.localOff + 30 + lNameLen + lExtraLen;
-    if (dataStart > u8.length || dataStart + docEntry.compSize > u8.length) {
+    if (dataStart > cdOff || dataStart + docEntry.compSize > cdOff) {
       throw new Error('ZIP 条目数据越界（文件已损坏）');
     }
     const slice = u8.subarray(dataStart, dataStart + docEntry.compSize);
@@ -1871,9 +2069,36 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     return paras.join('\n\n');
   }
 
+  // Normalize paragraph breaks for DOCX export while preserving U+2028 as an in-paragraph soft line break (<w:br/>) (fixes A5)
+  function normalizeDocxExportText(s) {
+    return (s || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/\u0085/g, '\n')
+      .replace(/\u2029/g, '\n');
+  }
+  function stripMarkdownPlainForDocx(rawText) {
+    const text = normalizeDocxExportText(rawText);
+    const m1 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n/m);
+    const m2 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改[^\n]*/m);
+    let sec = text.trim();
+    if (m1 && m2 && m2.index > m1.index + m1[0].length) sec = text.slice(m1.index + m1[0].length, m2.index).trim();
+    else if (m1) sec = text.slice(m1.index + m1[0].length).trim();
+    else if (m2) sec = text.slice(0, m2.index).trim();
+    return sec
+      .replace(/^#{1,6}\s*/gm, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .trim();
+  }
+  function renderRunTextXml(text, tag) {
+    const segs = (text || '').split('\u2028');
+    return segs.map((seg) => `<${tag} xml:space="preserve">${escapeXml(seg)}</${tag}>`).join('<w:br/>');
+  }
+
   function buildLegalDocxBlob(origText, revText, mode) {
-    const cleanRev = stripMarkdownPlain(revText);
-    const normOrig = normalizeNewlines(origText || '');
+    const cleanRev = stripMarkdownPlainForDocx(revText);
+    const normOrig = normalizeDocxExportText(origText || '');
     if (mode !== 'clean') assertValidXmlText(normOrig);
     assertValidXmlText(cleanRev);
 
@@ -1888,51 +2113,61 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     const rprTitle = '<w:rPr><w:rFonts w:ascii="FangSong" w:eastAsia="仿宋" w:hAnsi="FangSong"/><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>';
     const rprBold = '<w:rPr><w:rFonts w:ascii="FangSong" w:eastAsia="仿宋" w:hAnsi="FangSong"/><w:b/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>';
 
-    // Transitional WML CT_PPrBase strict element order: spacing -> ind -> jc -> rPr
+    // Transitional WML CT_PPrBase strict element order: spacing -> ind -> jc -> rPr -> pPrChange
     function paraStyle(text, idx) {
       if (idx === 0 && Array.from(text).length <= 32) {
-        return { ppr: '<w:pPr><w:spacing w:after="200" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>', rpr: rprTitle };
+        return { pprInner: '<w:spacing w:after="200" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/>', rpr: rprTitle };
       }
       if (/^(?:一、|二、|三、|四、|五、|六、|七、|八、|九、|十、)/.test(text)) {
-        return { ppr: '<w:pPr><w:spacing w:before="120" w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>', rpr: rprBold };
+        return { pprInner: '<w:spacing w:before="120" w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/>', rpr: rprBold };
       }
       if (/^(?:案号|此致|代理人|辩护人|具状人|\d{4}年\d{1,2}月)/.test(text) && Array.from(text).length <= 36) {
         const jc = text === '此致' ? 'left' : 'right';
-        return { ppr: `<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="${jc}"/></w:pPr>`, rpr: rprNormal };
+        return { pprInner: `<w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="${jc}"/>`, rpr: rprNormal };
       }
-      return { ppr: '<w:pPr><w:spacing w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>', rpr: rprNormal };
+      return { pprInner: '<w:spacing w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/>', rpr: rprNormal };
     }
 
     let bodyXml = '';
     if (mode === 'clean') {
       revParas.forEach((p, idx) => {
         const st = paraStyle(p, idx);
-        bodyXml += `<w:p>${st.ppr}<w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(p)}</w:t></w:r></w:p>`;
+        bodyXml += `<w:p><w:pPr>${st.pprInner}</w:pPr><w:r>${st.rpr}${renderRunTextXml(p, 'w:t')}</w:r></w:p>`;
       });
     } else {
       // Collapse equal-count adjacent del+ins runs into single-paragraph inline replace (prevents trailing empty paragraphs)
       const alignedRaw = alignParagraphs(origParas, revParas);
       const rows = [];
       let rIdx = 0;
+      let oCursor = 0;
+      let vCursor = 0;
       while (rIdx < alignedRaw.length) {
         if (alignedRaw[rIdx].type === 'pair') {
-          rows.push({ ...alignedRaw[rIdx], markDel: false, markIns: false });
+          rows.push({ ...alignedRaw[rIdx], origIdx: oCursor++, revIdx: vCursor++, markDel: false, markIns: false });
           rIdx += 1;
           continue;
         }
         const dels = [];
         const ins = [];
         while (rIdx < alignedRaw.length && alignedRaw[rIdx].type !== 'pair') {
-          if (alignedRaw[rIdx].type === 'del') dels.push(alignedRaw[rIdx]);
-          else ins.push(alignedRaw[rIdx]);
+          if (alignedRaw[rIdx].type === 'del') dels.push({ ...alignedRaw[rIdx], origIdx: oCursor++ });
+          else ins.push({ ...alignedRaw[rIdx], revIdx: vCursor++ });
           rIdx += 1;
         }
         const paired = Math.min(dels.length, ins.length);
         for (let k = 0; k < paired; k++) {
-          rows.push({ type: 'replace_whole', a: dels[k].a, b: ins[k].b, markDel: false, markIns: false });
+          rows.push({
+            type: 'replace_whole',
+            a: dels[k].a,
+            b: ins[k].b,
+            origIdx: dels[k].origIdx,
+            revIdx: ins[k].revIdx,
+            markDel: false,
+            markIns: false,
+          });
         }
-        for (let k = paired; k < dels.length; k++) rows.push({ ...dels[k], markDel: true, markIns: false });
-        for (let k = paired; k < ins.length; k++) rows.push({ ...ins[k], markDel: false, markIns: true });
+        for (let k = paired; k < dels.length; k++) rows.push({ ...dels[k], revIdx: vCursor, markDel: true, markIns: false });
+        for (let k = paired; k < ins.length; k++) rows.push({ ...ins[k], origIdx: oCursor, markDel: false, markIns: true });
       }
 
       // Per ECMA-376 paragraph-mark semantics, revise the break BEFORE a trailing pure del/ins block rather than the document-end sentinel
@@ -1950,28 +2185,35 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
         }
       }
 
-      rows.forEach((row, idx) => {
-        const sample = row.b || row.a;
-        const st = paraStyle(sample, idx);
-        let ppr = st.ppr;
+      rows.forEach((row) => {
+        const stA = row.a ? paraStyle(row.a, row.origIdx) : null;
+        const stB = row.b ? paraStyle(row.b, row.revIdx) : null;
+        const stMain = stB || stA;
+        let pprParts = stMain.pprInner;
         if (row.markDel) {
-          ppr = ppr.replace('</w:pPr>', `<w:rPr><w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr></w:pPr>`);
+          pprParts += `<w:rPr><w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr>`;
         } else if (row.markIns) {
-          ppr = ppr.replace('</w:pPr>', `<w:rPr><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr></w:pPr>`);
+          pprParts += `<w:rPr><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr>`;
         }
+        // Preserve original paragraph properties in w:pPrChange whenever accepted vs original style differs (fixes A2)
+        if (stA && stB && stA.pprInner !== stB.pprInner) {
+          pprParts += `<w:pPrChange w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:pPr>${stA.pprInner}</w:pPr></w:pPrChange>`;
+        }
+        const ppr = `<w:pPr>${pprParts}</w:pPr>`;
         if (row.type === 'del') {
-          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(row.a)}</w:delText></w:r></w:del></w:p>`;
+          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(row.a, 'w:delText')}</w:r></w:del></w:p>`;
         } else if (row.type === 'ins') {
-          bodyXml += `<w:p>${ppr}<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(row.b)}</w:t></w:r></w:ins></w:p>`;
+          bodyXml += `<w:p>${ppr}<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(row.b, 'w:t')}</w:r></w:ins></w:p>`;
         } else if (row.type === 'replace_whole') {
-          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(row.a)}</w:delText></w:r></w:del><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(row.b)}</w:t></w:r></w:ins></w:p>`;
+          // Use original rPr on deleted run and revised rPr on inserted run so rejecting restores original bold/size (fixes A2)
+          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(row.a, 'w:delText')}</w:r></w:del><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(row.b, 'w:t')}</w:r></w:ins></w:p>`;
         } else {
           const ops = diffStrings(row.a, row.b, semantic);
           let runs = '';
           for (const o of ops) {
-            if (o.op === 'eq') runs += `<w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(o.text)}</w:t></w:r>`;
-            else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(o.text)}</w:delText></w:r></w:del>`;
-            else runs += `<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(o.text)}</w:t></w:r></w:ins>`;
+            if (o.op === 'eq') runs += `<w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r>`;
+            else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(o.text, 'w:delText')}</w:r></w:del>`;
+            else runs += `<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r></w:ins>`;
           }
           bodyXml += `<w:p>${ppr}${runs}</w:p>`;
         }
@@ -2393,7 +2635,10 @@ window.__DEAI_BUNDLE__ = {"version": "0.3.3", "genres": [{"code": "01", "id": "c
     if (!state.redactSnapshot.entries.length) { toast('当前没有本地脱敏映射（请先执行直连改稿或免 Key 复制）'); return; }
     const res = restoreTextWithReport($('revInput').value, state.redactSnapshot, { abortOnCrossSession: true });
     if (res.aborted) {
-      toast(`拒绝错绑：检测到与当前批次 (${state.redactSnapshot.sessionId}) 不匹配的占位符 (${res.unresolved.slice(0, 3).join(', ')})，未改动文本`);
+      const reason = res.unresolved.length
+        ? `不匹配占位符 (${res.unresolved.slice(0, 3).join(', ')})`
+        : '占位符出现次数超限';
+      toast(`拒绝错绑：检测到与当前批次 (${state.redactSnapshot.sessionId}) 冲突的${reason}，未改动文本`);
       return;
     }
     $('revInput').value = res.text;

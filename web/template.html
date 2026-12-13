@@ -117,6 +117,7 @@ body {
   .nav-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 5px; overflow-x: visible; }
   .nav-tab { min-width: 0; white-space: normal; font-size: 11.5px; line-height: 1.32; padding: 8px 3px; text-align: center; }
 }
+.nw { white-space: nowrap; display: inline-block; }
 .panel { display: none; }
 .panel.active { display: block; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -280,8 +281,8 @@ ins.d-ins {
 <main class="wrap">
   <nav class="nav-tabs" role="tablist">
     <button class="nav-tab active" data-tab="workbench" type="button">① 改稿工作台</button>
-    <button class="nav-tab" data-tab="audit" type="button">② 离线扫雷与硬核验</button>
-    <button class="nav-tab" data-tab="redline" type="button">③ 红线对比与 Word 导出</button>
+    <button class="nav-tab" data-tab="audit" type="button">② 离线扫雷<span class="nw">与硬核验</span></button>
+    <button class="nav-tab" data-tab="redline" type="button">③ 红线对比<span class="nw">与 Word 导出</span></button>
   </nav>
 
   <!-- TAB 1: WORKBENCH -->
@@ -578,10 +579,11 @@ ins.d-ins {
       } else if (
         code === 0x00A0 ||
         code === 0x1680 ||
-        (code >= 0x2000 && code <= 0x200A) ||
+        (code >= 0x2000 && code <= 0x200D) ||
         code === 0x202F ||
         code === 0x205F ||
-        code === 0x3000
+        code === 0x3000 ||
+        code === 0xFEFF
       ) {
         out += ' ';
       } else if ((code >= 0x2010 && code <= 0x2015) || code === 0x2212) {
@@ -693,15 +695,31 @@ ins.d-ins {
       .trim();
   }
 
-  // ---------------- Local Privacy Redactor (lookbehind-free, session-scoped, strict placeholder protection) ----------------
-  // Only exact syntactic placeholders (no colon/prose inside) are treated as pre-existing markers.
-  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-[A-Za-z0-9]{1,8}-)?(?:[0-9０-９]+|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
-  const REDACT_CAT_MARKER_RE = /[\[［]((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:-[A-Za-z0-9]{1,8}-)?[0-9０-９]+)[\]］]/g;
+  // ---------------- Local Privacy Redactor (lookbehind-free, unpredictable session ID, span-merged) ----------------
+  // Only exact syntactic placeholders with short 1–3 digit indices or single letters/stems are treated as pre-existing markers.
+  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-[A-Za-z0-9]{2,12}-)?(?:[0-9０-９]{1,3}|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
+  const REDACT_CAT_MARKER_RE = /[\[［]((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:(?:-[A-Za-z0-9]{2,12}-)[0-9０-９]{1,4}|[0-9０-９]{1,3}))[\]］]/g;
+
+  function generateUnpredictableSessionId(avoidSet) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const bytes = new Uint8Array(6);
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      let sid = 'S';
+      for (let i = 0; i < bytes.length; i++) sid += alphabet[bytes[i] % alphabet.length];
+      if (!avoidSet || !avoidSet.has(sid)) return sid;
+    }
+    return `S${(++state.redactSessionSeq).toString(36).toUpperCase()}${Math.floor(Math.random() * 9999)}`;
+  }
 
   function createRedactionSession(existingTexts, customRaw, sessionId) {
-    const sid = sessionId || `S${++state.redactSessionSeq}`;
     const reserved = new Set();
     const preExisting = new Set();
+    const existingSids = new Set();
     for (const src of existingTexts || []) {
       const txt = src || '';
       const scanRe = new RegExp(STRICT_EXISTING_PH_RE.source, 'g');
@@ -710,8 +728,11 @@ ins.d-ins {
         const canonical = `[${normalizeFwAlnum(m[1])}]`;
         reserved.add(canonical);
         preExisting.add(canonical);
+        const sm = canonical.match(/-([A-Za-z0-9]{2,12})-/);
+        if (sm) existingSids.add(sm[1]);
       }
     }
+    const sid = sessionId || generateUnpredictableSessionId(existingSids);
 
     const customTerms = (customRaw || '')
       .split(/[,，、;\n]+/)
@@ -785,10 +806,10 @@ ins.d-ins {
       },
       {
         cat: '电子邮箱',
-        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u4e00-\u9fff-]+\.)+(?:[A-Za-z]{2,}|[\u00C0-\u024F\u4e00-\u9fff]{2,})/g,
+        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff-]+\.)+(?:[A-Za-z\u0300-\u036F]{2,}|[\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]{2,})/g,
         check: (norm, start, end) =>
-          (start === 0 || !/[A-Za-z0-9._%+-]/.test(norm[start - 1])) &&
-          (end === norm.length || !/[A-Za-z0-9]/.test(norm[end])),
+          (start === 0 || !/[A-Za-z0-9._%+\-\u0300-\u036F]/.test(norm[start - 1])) &&
+          (end === norm.length || !/[A-Za-z0-9\u0300-\u036F]/.test(norm[end])),
       },
     ];
 
@@ -806,14 +827,15 @@ ins.d-ins {
       const norm = normalizeForRedact(raw);
       const occ = new Uint8Array(raw.length);
 
-      // Protect ONLY strict pre-existing placeholders (never generic [手机号：138...] prose brackets!)
+      // Protect ONLY strict short pre-existing placeholders (never marker-shaped raw numbers like [联系电话138-0000-0001]!)
       const exRe = new RegExp(STRICT_EXISTING_PH_RE.source, 'g');
       let ex;
       while ((ex = exRe.exec(raw)) !== null) {
         markUsed(occ, ex.index, ex.index + ex[0].length);
       }
 
-      // Collect all candidate spans from structured PII & custom terms; resolve overlaps by longest span (structured PII wins ties)
+      // Collect all candidate spans from structured PII & custom terms, then merge overlapping spans so
+      // long custom terms ending inside a phone/ID/card never expose trailing sensitive digits (fixes W-F2).
       const candidates = [];
       for (const rule of structuredRules) {
         const re = new RegExp(rule.re.source, 'g');
@@ -843,12 +865,16 @@ ins.d-ins {
       }
 
       if (!candidates.length) return raw;
-      candidates.sort((a, b) => (b.len - a.len) || (b.prio - a.prio) || (a.start - b.start));
+      candidates.sort((a, b) => (a.start - b.start) || (b.prio - a.prio) || (b.len - a.len));
       const chosen = [];
       for (const c of candidates) {
-        if (!isFree(occ, c.start, c.end)) continue;
-        markUsed(occ, c.start, c.end);
-        chosen.push(c);
+        if (!chosen.length || c.start >= chosen[chosen.length - 1].end) {
+          chosen.push({ start: c.start, end: c.end, prio: c.prio, cat: c.cat });
+        } else {
+          const prev = chosen[chosen.length - 1];
+          if (c.end > prev.end) prev.end = c.end;
+          if (c.prio > prev.prio) { prev.prio = c.prio; prev.cat = c.cat; }
+        }
       }
       if (!chosen.length) return raw;
 
@@ -911,6 +937,7 @@ ins.d-ins {
     for (const entry of entries) {
       const { placeholder } = entry;
       const bodyExpected = typeof entry.bodyCount === 'number' ? entry.bodyCount : 1;
+      const noteExpected = typeof entry.noteCount === 'number' ? entry.noteCount : 0;
       if (bodyExpected > 0) bodyRequiredCount += 1;
       const fwPh = '［' + placeholder.slice(1, -1) + '］';
       const hits = countSub(raw, placeholder) + countSub(raw, fwPh);
@@ -921,12 +948,15 @@ ins.d-ins {
         else if (hits !== bodyExpected) {
           countMismatches.push({ placeholder, expected: bodyExpected, actual: hits });
         }
+      } else if (hits > noteExpected) {
+        countMismatches.push({ placeholder, expected: noteExpected, actual: hits });
       }
     }
 
     // Detect foreign-session, corrupted full-width digit, or unknown category placeholders
     const unresolved = [];
     const seenUnres = new Set();
+    let hasForeignScoped = false;
     const scanRe = new RegExp(REDACT_CAT_MARKER_RE.source, 'g');
     let m;
     while ((m = scanRe.exec(raw)) !== null) {
@@ -935,14 +965,20 @@ ins.d-ins {
       const normCanonical = `[${normalizeFwAlnum(m[1])}]`;
       if (knownPhs.has(exactAsciiBracket)) continue;
       if (preExisting.has(normCanonical)) continue;
+      if (/-[A-Za-z0-9]{2,12}-/.test(normCanonical)) hasForeignScoped = true;
       if (!seenUnres.has(rawToken)) {
         seenUnres.add(rawToken);
         unresolved.push(rawToken);
       }
     }
 
-    // Refuse substitution if 0 active-session entries matched AND foreign/unresolved placeholders exist
-    if (requireVerify && matchedEntries === 0 && bodyRequiredCount > 0 && unresolved.length > 0) {
+    // Refuse substitution if ANY foreign-session/unresolved marker or disallowed multiplicity is detected under strict verification (fixes W-F3)
+    if (
+      requireVerify &&
+      (hasForeignScoped ||
+        unresolved.length > 0 ||
+        countMismatches.some((cm) => cm.actual > cm.expected))
+    ) {
       return {
         text: raw,
         replacedCount: 0,
@@ -1128,7 +1164,8 @@ ins.d-ins {
     for (const [re, l, r] of [[/“([^”\n]+)”/g, '“', '”'], [/「([^」\n]+)」/g, '「', '」']]) {
       for (const m of matchAll(text, re)) {
         if (Array.from(m[1]).length < 6) continue;
-        const pre = text.slice(Math.max(0, m.index - 8), m.index);
+        // Take the exact last 8 Unicode code points before the quote to match Python verify_deai.py (fixes W-F5)
+        const pre = Array.from(text.slice(Math.max(0, m.index - 16), m.index)).slice(-8).join('');
         if (/简称|下称|称作/.test(pre)) continue;
         out.push(`${l}${m[1]}${r}`);
       }
@@ -1374,7 +1411,7 @@ ins.d-ins {
 
   // ---------------- Semantic Chinese Diff Engine (code-point safe + prefix/suffix trimmed + anchored alignment) ----------------
   const BRIDGE_CHARS = new Set('的了在和与及并亦其该此于为之以对将把被给向从到，、；：。 '.split(''));
-  const SINGLE_CHAR_PROTECTED = new Set('不未无非但仅均除'.split(''));
+  const SINGLE_CHAR_PROTECTED = new Set('不未无非但仅均除应'.split(''));
   const PROTECTED_BRIDGE_WORDS = new Set([
     '不得', '不能', '不应', '无需', '无须', '不予', '除外', '除非',
     '必须', '应当', '可以', '有权', '无权', '连带', '按份', '补充', '无罪', '免责',
@@ -1523,11 +1560,66 @@ ins.d-ins {
     return lis.reverse();
   }
 
+  // Bounded exact-equality Myers O(ND) paragraph diff for over-budget repeated-clause windows (fixes W-F6)
+  function alignExactMyersBounded(a, b, maxD) {
+    const n = a.length, m = b.length;
+    if (Math.abs(n - m) > maxD) return null;
+    const offset = maxD;
+    const size = 2 * maxD + 1;
+    let v = new Int32Array(size);
+    const trace = [];
+    let foundD = -1;
+    for (let d = 0; d <= maxD; d++) {
+      trace.push(v.slice());
+      const vNext = new Int32Array(size);
+      for (let k = -d; k <= d; k += 2) {
+        let x;
+        if (k === -d || (k !== d && v[k - 1 + offset] < v[k + 1 + offset])) {
+          x = v[k + 1 + offset];
+        } else {
+          x = v[k - 1 + offset] + 1;
+        }
+        let y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+        vNext[k + offset] = x;
+        if (x >= n && y >= m) { foundD = d; break; }
+      }
+      v = vNext;
+      if (foundD >= 0) break;
+    }
+    if (foundD < 0) return null;
+    const ops = [];
+    let x = n, y = m;
+    for (let d = foundD; d > 0; d--) {
+      const prev = trace[d];
+      const k = x - y;
+      let prevK;
+      if (k === -d || (k !== d && prev[k - 1 + offset] < prev[k + 1 + offset])) {
+        prevK = k + 1;
+      } else {
+        prevK = k - 1;
+      }
+      const prevX = prev[prevK + offset];
+      const prevY = prevX - prevK;
+      while (x > prevX && y > prevY) {
+        ops.push({ type: 'pair', a: a[--x], b: b[--y] });
+      }
+      if (x === prevX) ops.push({ type: 'ins', a: '', b: b[--y] });
+      else ops.push({ type: 'del', a: a[--x], b: '' });
+    }
+    while (x > 0 && y > 0) ops.push({ type: 'pair', a: a[--x], b: b[--y] });
+    ops.reverse();
+    return ops;
+  }
+
   function alignWindowDp(segOrig, segRev) {
     const n = segOrig.length, m = segRev.length;
     if (n === 0) return segRev.map((b) => ({ type: 'ins', a: '', b }));
     if (m === 0) return segOrig.map((a) => ({ type: 'del', a, b: '' }));
     if (n * m > MAX_ALIGN_CELLS) {
+      // First try bounded duplicate-aware exact Myers diff (preserves 400+ repeated clauses with edits!)
+      const myers = alignExactMyersBounded(segOrig, segRev, 128);
+      if (myers) return myers;
       // Unanchored massive rewrite: emit coarse block del + ins instead of bogus index-by-index pairing
       return [
         ...segOrig.map((a) => ({ type: 'del', a, b: '' })),
@@ -1590,18 +1682,23 @@ ins.d-ins {
 
     const midOrig = origParas.slice(pre, origParas.length - suf);
     const midRev = revParas.slice(pre, revParas.length - suf);
-    const anchors = uniqueExactAnchors(midOrig, midRev);
-    let prevI = 0, prevJ = 0;
-    for (const [ai, aj] of anchors) {
-      if (ai > prevI || aj > prevJ) {
-        out.push(...alignWindowDp(midOrig.slice(prevI, ai), midRev.slice(prevJ, aj)));
+    // Run optimal DP directly when the trimmed window fits inside budget; only split via unique anchors above budget
+    if (midOrig.length * midRev.length <= MAX_ALIGN_CELLS) {
+      if (midOrig.length || midRev.length) out.push(...alignWindowDp(midOrig, midRev));
+    } else {
+      const anchors = uniqueExactAnchors(midOrig, midRev);
+      let prevI = 0, prevJ = 0;
+      for (const [ai, aj] of anchors) {
+        if (ai > prevI || aj > prevJ) {
+          out.push(...alignWindowDp(midOrig.slice(prevI, ai), midRev.slice(prevJ, aj)));
+        }
+        out.push({ type: 'pair', a: midOrig[ai], b: midRev[aj] });
+        prevI = ai + 1;
+        prevJ = aj + 1;
       }
-      out.push({ type: 'pair', a: midOrig[ai], b: midRev[aj] });
-      prevI = ai + 1;
-      prevJ = aj + 1;
-    }
-    if (prevI < midOrig.length || prevJ < midRev.length) {
-      out.push(...alignWindowDp(midOrig.slice(prevI), midRev.slice(prevJ)));
+      if (prevI < midOrig.length || prevJ < midRev.length) {
+        out.push(...alignWindowDp(midOrig.slice(prevI), midRev.slice(prevJ)));
+      }
     }
 
     for (let k = origParas.length - suf; k < origParas.length; k++) {
@@ -1720,6 +1817,39 @@ ins.d-ins {
     return hi * 4294967296 + lo;
   }
 
+  function validateOpcMemberName(fname) {
+    if (!fname || fname.startsWith('/') || fname.endsWith('/') || fname.includes('\\')) {
+      throw new Error(`DOCX 包含无效 OPC 部件名：${fname}`);
+    }
+    for (let i = 0; i < fname.length; i++) {
+      const code = fname.charCodeAt(i);
+      if (code > 0x7F || code < 0x20) {
+        throw new Error(`DOCX OPC 部件名包含非 ASCII 或控制字符：${fname}`);
+      }
+    }
+    for (const seg of fname.split('/')) {
+      if (!seg || seg === '.' || seg === '..') {
+        throw new Error(`DOCX 包含非法 OPC 路径段：${fname}`);
+      }
+    }
+    let pos = 0;
+    while ((pos = fname.indexOf('%', pos)) >= 0) {
+      if (pos + 2 >= fname.length) throw new Error(`DOCX OPC 部件名包含截断的百分号转义：${fname}`);
+      const hex = fname.slice(pos + 1, pos + 3);
+      if (!/^[0-9A-Fa-f]{2}$/.test(hex)) throw new Error(`DOCX OPC 部件名包含无效百分号转义：${fname}`);
+      const b = parseInt(hex, 16);
+      if (
+        (b >= 0x41 && b <= 0x5A) ||
+        (b >= 0x61 && b <= 0x7A) ||
+        (b >= 0x30 && b <= 0x39) ||
+        b === 0x2D || b === 0x2E || b === 0x5F || b === 0x7E
+      ) {
+        throw new Error(`DOCX OPC 部件名包含非规范未保留字符百分号编码：${fname}`);
+      }
+      pos += 3;
+    }
+  }
+
   async function readDocxTextFromBuffer(buf, limits) {
     const maxFile = limits?.maxFileBytes ?? MAX_IMPORT_FILE_BYTES;
     const maxXml = limits?.maxXmlBytes ?? MAX_DOCX_XML_BYTES;
@@ -1732,70 +1862,137 @@ ins.d-ins {
     const dv = new DataView(buf);
     let eocdPos = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) {
-      if (dv.getUint32(i, true) === 0x06054b50) { eocdPos = i; break; }
+      if (dv.getUint32(i, true) === 0x06054b50) {
+        const commLen = dv.getUint16(i + 20, true);
+        if (i + 22 + commLen === u8.length) { eocdPos = i; break; }
+      }
     }
     if (eocdPos < 0) throw new Error('无效的 .docx (ZIP) 文件');
+    const diskNum = dv.getUint16(eocdPos + 4, true);
+    const cdStartDisk = dv.getUint16(eocdPos + 6, true);
+    const entriesOnDisk = dv.getUint16(eocdPos + 8, true);
     let cdCount = dv.getUint16(eocdPos + 10, true);
     let cdSize = dv.getUint32(eocdPos + 12, true);
     let cdOff = dv.getUint32(eocdPos + 16, true);
     let cdLimit = eocdPos;
 
-    // Support ZIP64 EOCD Locator + ZIP64 EOCD while preserving identical security budgets
-    if (cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) {
+    const hasZ64Sentinel =
+      diskNum === 0xFFFF || cdStartDisk === 0xFFFF || entriesOnDisk === 0xFFFF ||
+      cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF;
+    const hasZ64LocSig = eocdPos >= 20 && dv.getUint32(eocdPos - 20, true) === 0x07064b50;
+
+    // Fail-closed ZIP64 EOCD Locator + ZIP64 EOCD consistency validation (fixes S-F3)
+    if (hasZ64Sentinel || hasZ64LocSig) {
       const locPos = eocdPos - 20;
       if (locPos < 0 || dv.getUint32(locPos, true) !== 0x07064b50) {
         throw new Error('无效的 ZIP64 EOCD Locator（文件已损坏）');
       }
+      const locZ64Disk = dv.getUint32(locPos + 4, true);
       const z64Off = readUint64LEChecked(dv, locPos + 8);
+      const locTotalDisks = dv.getUint32(locPos + 16, true);
+      if (locZ64Disk !== 0 || locTotalDisks !== 1) {
+        throw new Error('不支持多分卷 ZIP64 归档或 Locator 盘号不一致');
+      }
       if (z64Off < 0 || z64Off + 56 > locPos || dv.getUint32(z64Off, true) !== 0x06064b50) {
         throw new Error('无效的 ZIP64 EOCD 记录（文件已损坏）');
       }
-      cdCount = readUint64LEChecked(dv, z64Off + 32);
-      cdSize = readUint64LEChecked(dv, z64Off + 40);
-      cdOff = readUint64LEChecked(dv, z64Off + 48);
+      const z64RecSize = readUint64LEChecked(dv, z64Off + 4);
+      if (z64RecSize < 44 || z64Off + 12 + z64RecSize !== locPos) {
+        throw new Error('ZIP64 EOCD 记录长度与 Locator 位置不一致（文件已损坏）');
+      }
+      const z64DiskNum = dv.getUint32(z64Off + 16, true);
+      const z64CdDisk = dv.getUint32(z64Off + 20, true);
+      const z64EntriesOnDisk = readUint64LEChecked(dv, z64Off + 24);
+      const z64TotalEntries = readUint64LEChecked(dv, z64Off + 32);
+      const z64CdSize = readUint64LEChecked(dv, z64Off + 40);
+      const z64CdOff = readUint64LEChecked(dv, z64Off + 48);
+      if (z64DiskNum !== 0 || z64CdDisk !== 0 || z64EntriesOnDisk !== z64TotalEntries) {
+        throw new Error('ZIP64 EOCD 分卷或条目数字段不一致（文件已损坏）');
+      }
+      if (
+        (diskNum !== 0xFFFF && diskNum !== z64DiskNum) ||
+        (cdStartDisk !== 0xFFFF && cdStartDisk !== z64CdDisk) ||
+        (entriesOnDisk !== 0xFFFF && entriesOnDisk !== z64EntriesOnDisk) ||
+        (cdCount !== 0xFFFF && cdCount !== z64TotalEntries) ||
+        (cdSize !== 0xFFFFFFFF && cdSize !== z64CdSize) ||
+        (cdOff !== 0xFFFFFFFF && cdOff !== z64CdOff)
+      ) {
+        throw new Error('ZIP 与 ZIP64 EOCD 元数据矛盾（文件已损坏）');
+      }
+      cdCount = z64TotalEntries;
+      cdSize = z64CdSize;
+      cdOff = z64CdOff;
       cdLimit = z64Off;
+    } else if (diskNum !== 0 || cdStartDisk !== 0 || entriesOnDisk !== cdCount) {
+      throw new Error('不支持多分卷 ZIP 或中央目录条目数不一致');
     }
 
     if (cdCount > maxEntries) throw new Error(`ZIP 条目数 (${cdCount}) 超过安全上限 (${maxEntries})`);
-    if (cdOff > cdLimit || cdOff + cdSize > cdLimit) throw new Error('ZIP 中央目录偏移越界（文件已损坏）');
+    const cdEnd = cdOff + cdSize;
+    if (cdOff > cdLimit || cdEnd > cdLimit) throw new Error('ZIP 中央目录偏移越界（文件已损坏）');
 
     const dec = new TextDecoder('utf-8');
     const seenLower = new Set();
     let docEntry = null;
+    let ptr = cdOff;
     for (let idx = 0; idx < cdCount; idx++) {
-      if (cdOff + 46 > cdLimit) throw new Error('ZIP 中央目录截断（文件已损坏）');
-      if (dv.getUint32(cdOff, true) !== 0x02014b50) throw new Error('ZIP 中央目录签名无效（文件已损坏）');
-      const method = dv.getUint16(cdOff + 10, true);
-      let compSize = dv.getUint32(cdOff + 20, true);
-      let uncompSize = dv.getUint32(cdOff + 24, true);
-      const nameLen = dv.getUint16(cdOff + 28, true);
-      const extraLen = dv.getUint16(cdOff + 30, true);
-      const commLen = dv.getUint16(cdOff + 32, true);
-      let localOff = dv.getUint32(cdOff + 42, true);
-      if (cdOff + 46 + nameLen + extraLen + commLen > cdLimit) {
+      if (ptr + 46 > cdEnd) throw new Error('ZIP 中央目录截断（文件已损坏）');
+      if (dv.getUint32(ptr, true) !== 0x02014b50) throw new Error('ZIP 中央目录签名无效（文件已损坏）');
+      const method = dv.getUint16(ptr + 10, true);
+      let compSize = dv.getUint32(ptr + 20, true);
+      let uncompSize = dv.getUint32(ptr + 24, true);
+      const nameLen = dv.getUint16(ptr + 28, true);
+      const extraLen = dv.getUint16(ptr + 30, true);
+      const commLen = dv.getUint16(ptr + 32, true);
+      let diskStart = dv.getUint16(ptr + 34, true);
+      let localOff = dv.getUint32(ptr + 42, true);
+      if (ptr + 46 + nameLen + extraLen + commLen > cdEnd) {
         throw new Error('ZIP 中央目录条目越界（文件已损坏）');
       }
-      const fname = dec.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen));
-      const extraStart = cdOff + 46 + nameLen;
-      if (uncompSize === 0xFFFFFFFF || compSize === 0xFFFFFFFF || localOff === 0xFFFFFFFF) {
+      const fname = dec.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen));
+      validateOpcMemberName(fname);
+      const extraStart = ptr + 46 + nameLen;
+      const needUncomp = uncompSize === 0xFFFFFFFF;
+      const needComp = compSize === 0xFFFFFFFF;
+      const needOff = localOff === 0xFFFFFFFF;
+      const needDisk = diskStart === 0xFFFF;
+      if (needUncomp || needComp || needOff || needDisk) {
         let ep = extraStart;
         const extraEnd = extraStart + extraLen;
+        let foundZ64Extra = false;
         while (ep + 4 <= extraEnd) {
           const hid = dv.getUint16(ep, true);
           const hsz = dv.getUint16(ep + 2, true);
           ep += 4;
-          if (ep + hsz > extraEnd) break;
+          if (ep + hsz > extraEnd) throw new Error('ZIP 扩展字段截断（文件已损坏）');
           if (hid === 0x0001) {
+            foundZ64Extra = true;
             let p64 = ep;
-            if (uncompSize === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { uncompSize = readUint64LEChecked(dv, p64); p64 += 8; }
-            if (compSize === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { compSize = readUint64LEChecked(dv, p64); p64 += 8; }
-            if (localOff === 0xFFFFFFFF && p64 + 8 <= ep + hsz) { localOff = readUint64LEChecked(dv, p64); p64 += 8; }
+            const fieldEnd = ep + hsz;
+            if (needUncomp) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少未压缩体积（文件已损坏）');
+              uncompSize = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needComp) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少压缩体积（文件已损坏）');
+              compSize = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needOff) {
+              if (p64 + 8 > fieldEnd) throw new Error('ZIP64 扩展字段缺少本地头偏移（文件已损坏）');
+              localOff = readUint64LEChecked(dv, p64); p64 += 8;
+            }
+            if (needDisk) {
+              if (p64 + 4 > fieldEnd) throw new Error('ZIP64 扩展字段缺少起始盘号（文件已损坏）');
+              diskStart = dv.getUint32(p64, true); p64 += 4;
+            }
             break;
           }
           ep += hsz;
         }
+        if (!foundZ64Extra) throw new Error('ZIP64 条目缺少必需的 0x0001 扩展字段（文件已损坏）');
       }
-      cdOff += 46 + nameLen + extraLen + commLen;
+      if (diskStart !== 0) throw new Error('不支持多分卷 ZIP 条目');
+      ptr += 46 + nameLen + extraLen + commLen;
 
       const lowName = fname.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
       if (seenLower.has(lowName)) {
@@ -1806,17 +2003,18 @@ ins.d-ins {
         docEntry = { method, compSize, uncompSize, localOff };
       }
     }
+    if (ptr !== cdEnd) throw new Error('ZIP 中央目录声明大小与条目实际长度不匹配（文件已损坏）');
     if (!docEntry) throw new Error('未在 .docx 中找到 word/document.xml');
     if (docEntry.uncompSize > maxXml) {
       throw new Error(`word/document.xml 声明解压体积超过 ${(maxXml / (1024 * 1024)).toFixed(0)} MB 安全上限`);
     }
-    if (docEntry.localOff + 30 > u8.length || dv.getUint32(docEntry.localOff, true) !== 0x04034b50) {
-      throw new Error('ZIP 本地文件头无效（文件已损坏）');
+    if (docEntry.localOff + 30 > cdOff || dv.getUint32(docEntry.localOff, true) !== 0x04034b50) {
+      throw new Error('ZIP 本地文件头无效或越界（文件已损坏）');
     }
     const lNameLen = dv.getUint16(docEntry.localOff + 26, true);
     const lExtraLen = dv.getUint16(docEntry.localOff + 28, true);
     const dataStart = docEntry.localOff + 30 + lNameLen + lExtraLen;
-    if (dataStart > u8.length || dataStart + docEntry.compSize > u8.length) {
+    if (dataStart > cdOff || dataStart + docEntry.compSize > cdOff) {
       throw new Error('ZIP 条目数据越界（文件已损坏）');
     }
     const slice = u8.subarray(dataStart, dataStart + docEntry.compSize);
@@ -1871,9 +2069,36 @@ ins.d-ins {
     return paras.join('\n\n');
   }
 
+  // Normalize paragraph breaks for DOCX export while preserving U+2028 as an in-paragraph soft line break (<w:br/>) (fixes A5)
+  function normalizeDocxExportText(s) {
+    return (s || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/\u0085/g, '\n')
+      .replace(/\u2029/g, '\n');
+  }
+  function stripMarkdownPlainForDocx(rawText) {
+    const text = normalizeDocxExportText(rawText);
+    const m1 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n/m);
+    const m2 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改[^\n]*/m);
+    let sec = text.trim();
+    if (m1 && m2 && m2.index > m1.index + m1[0].length) sec = text.slice(m1.index + m1[0].length, m2.index).trim();
+    else if (m1) sec = text.slice(m1.index + m1[0].length).trim();
+    else if (m2) sec = text.slice(0, m2.index).trim();
+    return sec
+      .replace(/^#{1,6}\s*/gm, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .trim();
+  }
+  function renderRunTextXml(text, tag) {
+    const segs = (text || '').split('\u2028');
+    return segs.map((seg) => `<${tag} xml:space="preserve">${escapeXml(seg)}</${tag}>`).join('<w:br/>');
+  }
+
   function buildLegalDocxBlob(origText, revText, mode) {
-    const cleanRev = stripMarkdownPlain(revText);
-    const normOrig = normalizeNewlines(origText || '');
+    const cleanRev = stripMarkdownPlainForDocx(revText);
+    const normOrig = normalizeDocxExportText(origText || '');
     if (mode !== 'clean') assertValidXmlText(normOrig);
     assertValidXmlText(cleanRev);
 
@@ -1888,51 +2113,61 @@ ins.d-ins {
     const rprTitle = '<w:rPr><w:rFonts w:ascii="FangSong" w:eastAsia="仿宋" w:hAnsi="FangSong"/><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>';
     const rprBold = '<w:rPr><w:rFonts w:ascii="FangSong" w:eastAsia="仿宋" w:hAnsi="FangSong"/><w:b/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>';
 
-    // Transitional WML CT_PPrBase strict element order: spacing -> ind -> jc -> rPr
+    // Transitional WML CT_PPrBase strict element order: spacing -> ind -> jc -> rPr -> pPrChange
     function paraStyle(text, idx) {
       if (idx === 0 && Array.from(text).length <= 32) {
-        return { ppr: '<w:pPr><w:spacing w:after="200" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>', rpr: rprTitle };
+        return { pprInner: '<w:spacing w:after="200" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/>', rpr: rprTitle };
       }
       if (/^(?:一、|二、|三、|四、|五、|六、|七、|八、|九、|十、)/.test(text)) {
-        return { ppr: '<w:pPr><w:spacing w:before="120" w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>', rpr: rprBold };
+        return { pprInner: '<w:spacing w:before="120" w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/>', rpr: rprBold };
       }
       if (/^(?:案号|此致|代理人|辩护人|具状人|\d{4}年\d{1,2}月)/.test(text) && Array.from(text).length <= 36) {
         const jc = text === '此致' ? 'left' : 'right';
-        return { ppr: `<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="${jc}"/></w:pPr>`, rpr: rprNormal };
+        return { pprInner: `<w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="${jc}"/>`, rpr: rprNormal };
       }
-      return { ppr: '<w:pPr><w:spacing w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>', rpr: rprNormal };
+      return { pprInner: '<w:spacing w:after="80" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="480" w:firstLineChars="200"/>', rpr: rprNormal };
     }
 
     let bodyXml = '';
     if (mode === 'clean') {
       revParas.forEach((p, idx) => {
         const st = paraStyle(p, idx);
-        bodyXml += `<w:p>${st.ppr}<w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(p)}</w:t></w:r></w:p>`;
+        bodyXml += `<w:p><w:pPr>${st.pprInner}</w:pPr><w:r>${st.rpr}${renderRunTextXml(p, 'w:t')}</w:r></w:p>`;
       });
     } else {
       // Collapse equal-count adjacent del+ins runs into single-paragraph inline replace (prevents trailing empty paragraphs)
       const alignedRaw = alignParagraphs(origParas, revParas);
       const rows = [];
       let rIdx = 0;
+      let oCursor = 0;
+      let vCursor = 0;
       while (rIdx < alignedRaw.length) {
         if (alignedRaw[rIdx].type === 'pair') {
-          rows.push({ ...alignedRaw[rIdx], markDel: false, markIns: false });
+          rows.push({ ...alignedRaw[rIdx], origIdx: oCursor++, revIdx: vCursor++, markDel: false, markIns: false });
           rIdx += 1;
           continue;
         }
         const dels = [];
         const ins = [];
         while (rIdx < alignedRaw.length && alignedRaw[rIdx].type !== 'pair') {
-          if (alignedRaw[rIdx].type === 'del') dels.push(alignedRaw[rIdx]);
-          else ins.push(alignedRaw[rIdx]);
+          if (alignedRaw[rIdx].type === 'del') dels.push({ ...alignedRaw[rIdx], origIdx: oCursor++ });
+          else ins.push({ ...alignedRaw[rIdx], revIdx: vCursor++ });
           rIdx += 1;
         }
         const paired = Math.min(dels.length, ins.length);
         for (let k = 0; k < paired; k++) {
-          rows.push({ type: 'replace_whole', a: dels[k].a, b: ins[k].b, markDel: false, markIns: false });
+          rows.push({
+            type: 'replace_whole',
+            a: dels[k].a,
+            b: ins[k].b,
+            origIdx: dels[k].origIdx,
+            revIdx: ins[k].revIdx,
+            markDel: false,
+            markIns: false,
+          });
         }
-        for (let k = paired; k < dels.length; k++) rows.push({ ...dels[k], markDel: true, markIns: false });
-        for (let k = paired; k < ins.length; k++) rows.push({ ...ins[k], markDel: false, markIns: true });
+        for (let k = paired; k < dels.length; k++) rows.push({ ...dels[k], revIdx: vCursor, markDel: true, markIns: false });
+        for (let k = paired; k < ins.length; k++) rows.push({ ...ins[k], origIdx: oCursor, markDel: false, markIns: true });
       }
 
       // Per ECMA-376 paragraph-mark semantics, revise the break BEFORE a trailing pure del/ins block rather than the document-end sentinel
@@ -1950,28 +2185,35 @@ ins.d-ins {
         }
       }
 
-      rows.forEach((row, idx) => {
-        const sample = row.b || row.a;
-        const st = paraStyle(sample, idx);
-        let ppr = st.ppr;
+      rows.forEach((row) => {
+        const stA = row.a ? paraStyle(row.a, row.origIdx) : null;
+        const stB = row.b ? paraStyle(row.b, row.revIdx) : null;
+        const stMain = stB || stA;
+        let pprParts = stMain.pprInner;
         if (row.markDel) {
-          ppr = ppr.replace('</w:pPr>', `<w:rPr><w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr></w:pPr>`);
+          pprParts += `<w:rPr><w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr>`;
         } else if (row.markIns) {
-          ppr = ppr.replace('</w:pPr>', `<w:rPr><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr></w:pPr>`);
+          pprParts += `<w:rPr><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"/></w:rPr>`;
         }
+        // Preserve original paragraph properties in w:pPrChange whenever accepted vs original style differs (fixes A2)
+        if (stA && stB && stA.pprInner !== stB.pprInner) {
+          pprParts += `<w:pPrChange w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:pPr>${stA.pprInner}</w:pPr></w:pPrChange>`;
+        }
+        const ppr = `<w:pPr>${pprParts}</w:pPr>`;
         if (row.type === 'del') {
-          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(row.a)}</w:delText></w:r></w:del></w:p>`;
+          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(row.a, 'w:delText')}</w:r></w:del></w:p>`;
         } else if (row.type === 'ins') {
-          bodyXml += `<w:p>${ppr}<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(row.b)}</w:t></w:r></w:ins></w:p>`;
+          bodyXml += `<w:p>${ppr}<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(row.b, 'w:t')}</w:r></w:ins></w:p>`;
         } else if (row.type === 'replace_whole') {
-          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(row.a)}</w:delText></w:r></w:del><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(row.b)}</w:t></w:r></w:ins></w:p>`;
+          // Use original rPr on deleted run and revised rPr on inserted run so rejecting restores original bold/size (fixes A2)
+          bodyXml += `<w:p>${ppr}<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(row.a, 'w:delText')}</w:r></w:del><w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(row.b, 'w:t')}</w:r></w:ins></w:p>`;
         } else {
           const ops = diffStrings(row.a, row.b, semantic);
           let runs = '';
           for (const o of ops) {
-            if (o.op === 'eq') runs += `<w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(o.text)}</w:t></w:r>`;
-            else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:delText xml:space="preserve">${escapeXml(o.text)}</w:delText></w:r></w:del>`;
-            else runs += `<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${st.rpr}<w:t xml:space="preserve">${escapeXml(o.text)}</w:t></w:r></w:ins>`;
+            if (o.op === 'eq') runs += `<w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r>`;
+            else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(o.text, 'w:delText')}</w:r></w:del>`;
+            else runs += `<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r></w:ins>`;
           }
           bodyXml += `<w:p>${ppr}${runs}</w:p>`;
         }
@@ -2393,7 +2635,10 @@ ins.d-ins {
     if (!state.redactSnapshot.entries.length) { toast('当前没有本地脱敏映射（请先执行直连改稿或免 Key 复制）'); return; }
     const res = restoreTextWithReport($('revInput').value, state.redactSnapshot, { abortOnCrossSession: true });
     if (res.aborted) {
-      toast(`拒绝错绑：检测到与当前批次 (${state.redactSnapshot.sessionId}) 不匹配的占位符 (${res.unresolved.slice(0, 3).join(', ')})，未改动文本`);
+      const reason = res.unresolved.length
+        ? `不匹配占位符 (${res.unresolved.slice(0, 3).join(', ')})`
+        : '占位符出现次数超限';
+      toast(`拒绝错绑：检测到与当前批次 (${state.redactSnapshot.sessionId}) 冲突的${reason}，未改动文本`);
       return;
     }
     $('revInput').value = res.text;

@@ -5,7 +5,7 @@ license: "Apache-2.0"
 metadata:
   slug: legal-writing-deai
   displayName: "中国法律文书去 AI 味（De-AI）"
-  version: "0.3.3"
+  version: "0.3.4"
   summary: "中文法律文书去 AI 化改稿：12 类全领域体例规则 + 改前扫雷/改后零依赖校验 + Word 原生修订批注 + 独立离线 HTML 小工具"
   tags: "legal, chinese-law, legal-writing, de-ai, docx, litigation"
   homepage: "https://github.com/qwertyzhu/legal-writing-deai"

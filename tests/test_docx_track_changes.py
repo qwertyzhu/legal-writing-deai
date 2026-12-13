@@ -789,7 +789,7 @@ def test_new_p1_1_2_3_encrypted_media_rollback_and_dup_zip(tmp_path: Path, monke
         return real_replace(a, b)
 
     monkeypatch.setattr(tc.os, "replace", fail_on_second)
-    with pytest.raises(OSError, match="Simulated disk full"):
+    with pytest.raises(tc.TrackChangesError, match="rolled back"):
         tc.generate_redline_from_edits(
             src,
             [{"paragraph_index": 0, "revised_text": "新改稿。"}],
@@ -808,3 +808,138 @@ def test_new_p1_1_2_3_encrypted_media_rollback_and_dup_zip(tmp_path: Path, monke
         zout.writestr("word/document.xml", zin.read("word/document.xml"))
     with pytest.raises(tc.TrackChangesError, match="duplicate"):
         tc.dump_paragraphs_json(dup_docx)
+
+
+def test_a1_repeated_clauses_preserve_bold_and_w_f8_single_char_ying(tmp_path: Path):
+    """Verify A1 (in-budget window skips forced LIS split across repeated clauses) & W-F8 (protect '应')."""
+    # A1: 12 paragraphs with 8 identical repeated clauses flanked by swapped short paragraphs; para 5 bold
+    orig_paras = ["导语。"] + ["甲项。"] + ["相同条款内容保持不变。"] * 8 + ["乙项。"] + ["落款。"]
+    rev_paras = ["导语。"] + ["乙项。"] + ["相同条款内容保持不变。"] * 8 + ["甲项。"] + ["落款。"]
+
+    src = tmp_path / "a1_src.docx"
+    doc = Document()
+    for idx, text in enumerate(orig_paras):
+        p = doc.add_paragraph()
+        run = p.add_run(text)
+        if idx == 5:
+            run.bold = True
+    doc.save(src)
+
+    rev_md = tmp_path / "a1_rev.md"
+    rev_md.write_text("\n\n".join(rev_paras), encoding="utf-8")
+    out_red = tmp_path / "a1_red.docx"
+    out_cln = tmp_path / "a1_cln.docx"
+    res = tc.generate_redline_from_text(src, rev_md, out_red, clean_output_docx=out_cln)
+    assert res["verification"]["status"] == "ok"
+    assert res["deleted_paragraphs"] == 0 and res["inserted_paragraphs"] == 0
+    cln_doc = Document(out_cln)
+    assert any(r.bold for r in cln_doc.paragraphs[5].runs), "Bold formatting on repeated para 5 must be preserved!"
+
+    # W-F8: single-character obligation modal '应' stays equal under semantic cleanup
+    y_src = _make_sample_docx(tmp_path / "ying_src.docx", ["甲应离席"])
+    y_out = tmp_path / "ying_red.docx"
+    tc.generate_redline_from_edits(y_src, [{"paragraph_index": 0, "revised_text": "乙应开庭"}], y_out)
+    with zipfile.ZipFile(y_out, "r") as zf:
+        y_root = etree.fromstring(zf.read("word/document.xml"))
+    plain_texts = [el.text for el in y_root.findall(f".//{W}p/{W}r/{W}t")]
+    assert "应" in plain_texts
+
+
+def test_s_f1_s_f2_s_f6_s_f7_corrupt_deflate_double_rollback_temp_cleanup_and_opc(tmp_path: Path, monkeypatch):
+    src = _make_sample_docx(tmp_path / "base.docx", ["测试原稿内容。"])
+    edits_json = tmp_path / "e.json"
+    edits_json.write_text('[{"paragraph_index": 0, "revised_text": "修改后内容。"}]', encoding="utf-8")
+
+    # S-F1: corrupted DEFLATE pass-through media -> controlled CLI exit 2, no traceback, no output
+    bad_media = tmp_path / "bad_media.docx"
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(bad_media, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/media/corrupt.bin", b"ABCD" * 100)
+    raw = bytearray(bad_media.read_bytes())
+    mpos = raw.find(b"word/media/corrupt.bin")
+    assert mpos > 0
+    dpos = mpos + len(b"word/media/corrupt.bin")
+    raw[dpos] = (raw[dpos] & 0xF9) | 0x06
+    bad_media.write_bytes(bytes(raw))
+    out_bad = tmp_path / "out_bad.docx"
+    assert tc.main([str(bad_media), "--edits-json", str(edits_json), "-o", str(out_bad)]) == 2
+    assert not out_bad.exists()
+
+    # S-F2: double failure (second publish fails AND restore rename fails) preserves intact backup on disk
+    dst_red = tmp_path / "double_red.docx"
+    dst_cln = tmp_path / "double_cln.docx"
+    dst_red.write_bytes(b"ORIGINAL_REDLINE_DATA")
+    dst_cln.write_bytes(b"ORIGINAL_CLEAN_DATA")
+    real_replace = tc.os.replace
+    step = {"n": 0}
+
+    def fail_second_and_restore(a, b):
+        step["n"] += 1
+        if step["n"] == 2:
+            raise OSError("disk full on clean publish")
+        if step["n"] == 3:
+            raise PermissionError("sharing violation on restore")
+        return real_replace(a, b)
+
+    monkeypatch.setattr(tc.os, "replace", fail_second_and_restore)
+    with pytest.raises(tc.TrackChangesError, match="intact backup preserved at:") as exc_info:
+        tc.generate_redline_from_edits(
+            src,
+            [{"paragraph_index": 0, "revised_text": "新改稿。"}],
+            dst_red,
+            clean_output_docx=dst_cln,
+        )
+    bak_path_str = str(exc_info.value).split("intact backup preserved at:", 1)[1].strip()
+    bak_path = Path(bak_path_str)
+    assert bak_path.exists() and bak_path.read_bytes() == b"ORIGINAL_REDLINE_DATA"
+    bak_path.unlink(missing_ok=True)
+    monkeypatch.setattr(tc.os, "replace", real_replace)
+
+    # S-F2 CLI with directory as --clean-output returns controlled exit 2 and rolls back redline
+    dir_target = tmp_path / "as_dir"
+    dir_target.mkdir()
+    dst_red2 = tmp_path / "cli_red.docx"
+    dst_red2.write_bytes(b"KEEP_ME")
+    assert tc.main([str(src), "--edits-json", str(edits_json), "-o", str(dst_red2), "--clean-output", str(dir_target)]) == 2
+    assert dst_red2.read_bytes() == b"KEEP_ME"
+
+    # S-F6: failure creating second temp cleans up first sibling temp (no leaked .tmp files)
+    blocker = tmp_path / "blocker_file"
+    blocker.write_text("not a dir", encoding="utf-8")
+    t_dir = tmp_path / "sf6_dir"
+    t_dir.mkdir()
+    with pytest.raises(tc.TrackChangesError):
+        tc.generate_redline_from_edits(
+            src,
+            [{"paragraph_index": 0, "revised_text": "新改稿。"}],
+            t_dir / "red.docx",
+            clean_output_docx=blocker / "clean.docx",
+        )
+    assert not list(t_dir.glob("*.tmp"))
+
+    # S-F7: invalid OPC names rejected, valid percent-escaped UTF-8 accepted
+    good_pct = tmp_path / "good_pct.docx"
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(good_pct, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/media/%E6%B5%8B.bin", b"ok")
+    assert len(tc.dump_paragraphs_json(good_pct)) >= 1
+
+    for tag, bad_name in (("lead_slash", "/word/x.bin"), ("pct_unres", "word/%41.bin"), ("non_ascii", "word/Ä.bin")):
+        bad_opc = tmp_path / f"opc_{tag}.docx"
+        with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(bad_opc, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            zout.writestr(bad_name, b"x")
+        with pytest.raises(tc.TrackChangesError):
+            tc.dump_paragraphs_json(bad_opc)
+
+    bad_bs = tmp_path / "opc_bslash.docx"
+    with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(bad_bs, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/bsx.bin", b"x")
+    bad_bs.write_bytes(bad_bs.read_bytes().replace(b"word/bsx.bin", b"word\\bsx.bin"))
+    with pytest.raises(tc.TrackChangesError):
+        tc.dump_paragraphs_json(bad_bs)

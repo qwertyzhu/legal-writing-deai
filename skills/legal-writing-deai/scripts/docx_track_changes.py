@@ -31,6 +31,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import json
+import lzma
 import os
 from pathlib import Path
 import posixpath
@@ -39,6 +40,7 @@ import shutil
 import sys
 import tempfile
 import zipfile
+import zlib
 
 try:
     from lxml import etree
@@ -117,7 +119,7 @@ UNSAFE_PARA_TAGS = {
 }
 
 BRIDGE_FILLER_CHARS = set("的了在和与及并亦其该此于为之以对将把被给向从到，、；：。 ")
-SINGLE_CHAR_PROTECTED = set("不未无非但仅均除")
+SINGLE_CHAR_PROTECTED = set("不未无非但仅均除应")
 PROTECTED_BRIDGE_WORDS = {
     "不得",
     "不能",
@@ -230,6 +232,59 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_ZIP_DECOMPRESS_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, OSError, RuntimeError, ValueError)
+_UNRESERVED_ASCII_BYTES = set(
+    list(range(0x41, 0x5B)) + list(range(0x61, 0x7B)) + list(range(0x30, 0x3A)) + [0x2D, 0x2E, 0x5F, 0x7E]
+)
+
+
+def _opc_ascii_lower(name: str) -> str:
+    return name.translate(_ASCII_LOWER_TRANS)
+
+
+def _read_raw_local_name_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """Read raw ZIP local-header filename bytes so Windows Python zipfile cannot silently rewrite '\\' to '/'."""
+    fp = zf.fp
+    if fp is None:
+        return info.filename.encode("utf-8", errors="replace")
+    pos = fp.tell()
+    try:
+        fp.seek(info.header_offset)
+        hdr = fp.read(30)
+        if len(hdr) == 30 and hdr[:4] == b"PK\x03\x04":
+            nlen = int.from_bytes(hdr[26:28], "little")
+            return fp.read(nlen)
+        return info.filename.encode("utf-8", errors="replace")
+    finally:
+        fp.seek(pos)
+
+
+def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None:
+    if raw_bytes is not None and b"\\" in raw_bytes:
+        raise TrackChangesError(f"DOCX archive contains backslash in raw OPC ZIP member name: {name!r}")
+    if not name or name.startswith("/") or name.endswith("/") or "\\" in name:
+        raise TrackChangesError(f"DOCX archive contains invalid OPC ZIP member name: {name!r}")
+    if any(ord(ch) > 0x7F or ord(ch) < 0x20 for ch in name):
+        raise TrackChangesError(f"DOCX archive contains non-ASCII or control char in OPC ZIP member name: {name!r}")
+    for seg in name.split("/"):
+        if not seg or seg in (".", ".."):
+            raise TrackChangesError(f"DOCX archive contains invalid OPC path segment in member name: {name!r}")
+    idx = 0
+    while True:
+        idx = name.find("%", idx)
+        if idx < 0:
+            break
+        if idx + 2 >= len(name):
+            raise TrackChangesError(f"DOCX archive contains truncated percent-escape in OPC member name: {name!r}")
+        hex_pair = name[idx + 1 : idx + 3]
+        if not all(ch in "0123456789abcdefABCDEF" for ch in hex_pair):
+            raise TrackChangesError(f"DOCX archive contains invalid percent-escape in OPC member name: {name!r}")
+        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES:
+            raise TrackChangesError(f"DOCX archive contains percent-encoded unreserved char in OPC member name: {name!r}")
+        idx += 3
+
+
 def _open_zip_bounded(docx_path: Path) -> zipfile.ZipFile:
     if not docx_path.is_file():
         raise TrackChangesError(f"DOCX file not found: {docx_path}")
@@ -243,7 +298,7 @@ def _open_zip_bounded(docx_path: Path) -> zipfile.ZipFile:
         )
     try:
         zf = zipfile.ZipFile(docx_path, "r")
-    except (zipfile.BadZipFile, OSError) as exc:
+    except _ZIP_DECOMPRESS_ERRORS as exc:
         raise TrackChangesError(f"Invalid DOCX archive {docx_path}: {exc}") from exc
     infos = zf.infolist()
     if len(infos) > MAX_DOCX_ENTRIES:
@@ -253,7 +308,12 @@ def _open_zip_bounded(docx_path: Path) -> zipfile.ZipFile:
         )
     seen_lower: set[str] = set()
     for info in infos:
-        low = info.filename.lower()
+        try:
+            _validate_opc_member_name(info.filename, _read_raw_local_name_bytes(zf, info))
+        except TrackChangesError:
+            zf.close()
+            raise
+        low = _opc_ascii_lower(info.filename)
         if low in seen_lower:
             zf.close()
             raise TrackChangesError(
@@ -272,13 +332,13 @@ def _open_zip_bounded(docx_path: Path) -> zipfile.ZipFile:
 
 def _opc_name_map(zf: zipfile.ZipFile) -> dict[str, str]:
     """Map ASCII lowercase OPC part name -> exact member filename inside the ZIP."""
-    return {name.lower(): name for name in zf.namelist()}
+    return {_opc_ascii_lower(name): name for name in zf.namelist()}
 
 
 def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, cap: int | None = None) -> bytes:
     limit = MAX_DOCX_XML_BYTES if cap is None else cap
     opc_map = _opc_name_map(zf)
-    actual_name = opc_map.get(member.lower())
+    actual_name = opc_map.get(_opc_ascii_lower(member))
     if actual_name is None:
         raise TrackChangesError(f"DOCX archive is missing required part: {member}")
     info = zf.getinfo(actual_name)
@@ -289,7 +349,7 @@ def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, cap: int | None =
     try:
         with zf.open(info, "r") as stream:
             data = stream.read(limit + 1)
-    except (zipfile.BadZipFile, RuntimeError, OSError, ValueError) as exc:
+    except _ZIP_DECOMPRESS_ERRORS as exc:
         raise TrackChangesError(f"Failed reading DOCX part {actual_name}: {exc}") from exc
     if len(data) > limit:
         raise TrackChangesError(f"DOCX part {actual_name} uncompressed bytes exceed limit ({limit} bytes)")
@@ -1012,11 +1072,11 @@ def _write_modified_docx_to_path(
     with _open_zip_bounded(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
         opc_map = _opc_name_map(zin)
         creating_rels = comments_xml is not None and "word/_rels/document.xml.rels" not in opc_map
-        comments_low = comments_part.lower()
+        comments_low = _opc_ascii_lower(comments_part)
 
         for item in zin.infolist():
             fname = item.filename
-            low = fname.lower()
+            low = _opc_ascii_lower(fname)
             if low == "word/document.xml":
                 account(len(new_document_xml))
                 zout.writestr(item, new_document_xml)
@@ -1034,7 +1094,7 @@ def _write_modified_docx_to_path(
                 account(len(ct_bytes))
                 zout.writestr(item, ct_bytes)
             else:
-                # Stream pass-through part in bounded chunks; convert ZIP/encryption errors to TrackChangesError
+                # Stream pass-through part in bounded chunks; convert ZIP/decompressor/encryption errors to TrackChangesError
                 out_info = deepcopy(item)
                 try:
                     with zin.open(item, "r") as rstream, zout.open(out_info, "w") as wstream:
@@ -1046,7 +1106,7 @@ def _write_modified_docx_to_path(
                             wstream.write(chunk)
                 except TrackChangesError:
                     raise
-                except (zipfile.BadZipFile, RuntimeError, OSError, ValueError) as exc:
+                except _ZIP_DECOMPRESS_ERRORS as exc:
                     raise TrackChangesError(f"Failed copying pass-through DOCX part {fname}: {exc}") from exc
 
         if comments_xml is not None:
@@ -1268,34 +1328,42 @@ def align_nonempty_paragraphs(
     mid_rev = rev_texts[pre : m - suf]
     mid_edit = editable[pre : n - suf]
 
-    anchors = _unique_exact_anchors(mid_orig, mid_rev)
-    prev_oi = 0
-    prev_rj = 0
-    for ai, aj in anchors:
-        if ai > prev_oi or aj > prev_rj:
+    # When the entire trimmed window fits inside DP budgets, run optimal DP directly so
+    # forced unique anchors never split across repeated identical paragraphs (fixes A1).
+    mid_cells = len(mid_orig) * len(mid_rev)
+    mid_work = sum(len(x) for x in mid_orig) * sum(len(x) for x in mid_rev)
+    if mid_cells <= MAX_ALIGN_CELLS and mid_work <= MAX_ALIGN_CHAR_WORK:
+        if mid_orig or mid_rev:
+            ops.extend(_align_window_dp(mid_orig, mid_rev, mid_edit, pre, pre))
+    else:
+        anchors = _unique_exact_anchors(mid_orig, mid_rev)
+        prev_oi = 0
+        prev_rj = 0
+        for ai, aj in anchors:
+            if ai > prev_oi or aj > prev_rj:
+                ops.extend(
+                    _align_window_dp(
+                        mid_orig[prev_oi:ai],
+                        mid_rev[prev_rj:aj],
+                        mid_edit[prev_oi:ai],
+                        pre + prev_oi,
+                        pre + prev_rj,
+                    )
+                )
+            ops.append(("pair", pre + ai, pre + aj))
+            prev_oi = ai + 1
+            prev_rj = aj + 1
+
+        if prev_oi < len(mid_orig) or prev_rj < len(mid_rev):
             ops.extend(
                 _align_window_dp(
-                    mid_orig[prev_oi:ai],
-                    mid_rev[prev_rj:aj],
-                    mid_edit[prev_oi:ai],
+                    mid_orig[prev_oi:],
+                    mid_rev[prev_rj:],
+                    mid_edit[prev_oi:],
                     pre + prev_oi,
                     pre + prev_rj,
                 )
             )
-        ops.append(("pair", pre + ai, pre + aj))
-        prev_oi = ai + 1
-        prev_rj = aj + 1
-
-    if prev_oi < len(mid_orig) or prev_rj < len(mid_rev):
-        ops.extend(
-            _align_window_dp(
-                mid_orig[prev_oi:],
-                mid_rev[prev_rj:],
-                mid_edit[prev_oi:],
-                pre + prev_oi,
-                pre + prev_rj,
-            )
-        )
 
     for k in range(suf):
         ops.append(("pair", n - suf + k, m - suf + k))
@@ -1475,19 +1543,25 @@ def _load_or_init_comments(zf: zipfile.ZipFile) -> tuple[str, etree._Element | N
 
 
 def _make_sibling_temp(target: Path) -> Path:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
-    os.close(fd)
-    return Path(tmp_name)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+        os.close(fd)
+        return Path(tmp_name)
+    except OSError as exc:
+        raise TrackChangesError(f"Failed creating staging temp file for {target}: {exc}") from exc
 
 
 def _publish_outputs_atomically(pairs: list[tuple[Path, Path]]) -> None:
-    """Publish one or two staged temp files; if the second replace fails, roll back the first."""
+    """Publish one or two staged temp files; preserve backup on failed rollback & convert OSError."""
     if not pairs:
         return
     if len(pairs) == 1:
         tmp0, dst0 = pairs[0]
-        os.replace(tmp0, dst0)
+        try:
+            os.replace(tmp0, dst0)
+        except OSError as exc:
+            raise TrackChangesError(f"Failed publishing output {dst0}: {exc}") from exc
         return
 
     tmp0, dst0 = pairs[0]
@@ -1497,25 +1571,50 @@ def _publish_outputs_atomically(pairs: list[tuple[Path, Path]]) -> None:
     try:
         if dst0.exists():
             bak0 = _make_sibling_temp(dst0)
-            shutil.copy2(dst0, bak0)
-        os.replace(tmp0, dst0)
+            try:
+                shutil.copy2(dst0, bak0)
+            except OSError as exc:
+                bak0.unlink(missing_ok=True)
+                bak0 = None
+                raise TrackChangesError(f"Failed backing up existing output {dst0}: {exc}") from exc
+        try:
+            os.replace(tmp0, dst0)
+        except OSError as exc:
+            if bak0 is not None:
+                bak0.unlink(missing_ok=True)
+            raise TrackChangesError(f"Failed publishing output {dst0}: {exc}") from exc
         first_replaced = True
         os.replace(tmp1, dst1)
-    except Exception:
+    except TrackChangesError:
+        raise
+    except OSError as exc:
         if first_replaced:
             if bak0 is not None and bak0.exists():
                 try:
                     os.replace(bak0, dst0)
-                except OSError:
-                    dst0.write_bytes(bak0.read_bytes())
-                    bak0.unlink(missing_ok=True)
-                bak0 = None
-            else:
+                except OSError as rb_exc:
+                    # Preserve intact backup on disk instead of risky in-place truncation (fixes S-F2/A4)
+                    raise TrackChangesError(
+                        f"Failed publishing {dst1} ({exc}); rollback of {dst0} also failed ({rb_exc}); "
+                        f"intact backup preserved at: {bak0}"
+                    ) from exc
+                raise TrackChangesError(
+                    f"Failed publishing {dst1} ({exc}); rolled back {dst0} to previous file."
+                ) from exc
+            try:
                 dst0.unlink(missing_ok=True)
-        raise
-    finally:
+            except OSError as rb_exc:
+                raise TrackChangesError(
+                    f"Failed publishing {dst1} ({exc}); rollback removal of new {dst0} also failed ({rb_exc})."
+                ) from exc
+            raise TrackChangesError(
+                f"Failed publishing {dst1} ({exc}); rolled back newly published {dst0}."
+            ) from exc
         if bak0 is not None:
             bak0.unlink(missing_ok=True)
+        raise TrackChangesError(f"Failed publishing outputs: {exc}") from exc
+    if bak0 is not None:
+        bak0.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1641,9 +1740,11 @@ def generate_redline_from_edits(
         else None
     )
 
-    tmp_redline = _make_sibling_temp(output_docx)
-    tmp_clean = _make_sibling_temp(clean_output_docx) if clean_output_docx else None
+    tmp_redline: Path | None = None
+    tmp_clean: Path | None = None
     try:
+        tmp_redline = _make_sibling_temp(output_docx)
+        tmp_clean = _make_sibling_temp(clean_output_docx) if clean_output_docx else None
         _write_modified_docx_to_path(
             original_docx, tmp_redline, redline_bytes, comments_part=comments_part, comments_xml=comments_bytes
         )
@@ -1671,7 +1772,8 @@ def generate_redline_from_edits(
             pub_pairs.append((tmp_clean, clean_output_docx))
         _publish_outputs_atomically(pub_pairs)
     except Exception:
-        tmp_redline.unlink(missing_ok=True)
+        if tmp_redline is not None:
+            tmp_redline.unlink(missing_ok=True)
         if tmp_clean is not None:
             tmp_clean.unlink(missing_ok=True)
         raise
@@ -1889,9 +1991,11 @@ def generate_redline_from_text(
         else None
     )
 
-    tmp_redline = _make_sibling_temp(output_docx)
-    tmp_clean = _make_sibling_temp(clean_output_docx) if clean_output_docx else None
+    tmp_redline: Path | None = None
+    tmp_clean: Path | None = None
     try:
+        tmp_redline = _make_sibling_temp(output_docx)
+        tmp_clean = _make_sibling_temp(clean_output_docx) if clean_output_docx else None
         _write_modified_docx_to_path(
             original_docx, tmp_redline, redline_bytes, comments_part=comments_part, comments_xml=comments_bytes
         )
@@ -1925,7 +2029,8 @@ def generate_redline_from_text(
             pub_pairs.append((tmp_clean, clean_output_docx))
         _publish_outputs_atomically(pub_pairs)
     except Exception:
-        tmp_redline.unlink(missing_ok=True)
+        if tmp_redline is not None:
+            tmp_redline.unlink(missing_ok=True)
         if tmp_clean is not None:
             tmp_clean.unlink(missing_ok=True)
         raise

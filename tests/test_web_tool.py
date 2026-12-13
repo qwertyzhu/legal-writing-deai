@@ -137,6 +137,7 @@ const ctx = {
   setTimeout,
   clearTimeout,
   AbortController: globalThis.AbortController,
+  crypto: globalThis.crypto,
   navigator: { clipboard: { _text: '', async writeText(t) { this._text = String(t); } } },
   console,
   __PAYLOAD__: payload,
@@ -636,8 +637,10 @@ def test_web_docx_import_bounded_deflate_zip64_dup_and_xml_validation(tmp_path: 
 
 
 def test_web_ui_copy_disables_stale_snapshot_and_streaming_raf_coalescing():
-    """Verify N-P0-3 (turning off auto-redact clears stale snapshot) & N-P2-1 (streaming RAF coalescing)."""
+    """Verify N-P0-3 (turning off auto-redact clears stale snapshot), W-F1~F8, A2, A5, S-F3, S-F7 & N-P2-1."""
     phone = "138" + "0000" + "0001"
+    phone2 = "139" + "0000" + "0002"
+    card_fw = "６２２２０２" + "１２３４５６７８９０"
     out = _run_web_js(
         r"""
         // 1. N-P0-3: Copy draft A with redact ON, then copy draft B with redact OFF -> stale snapshot cleared
@@ -645,13 +648,15 @@ def test_web_ui_copy_disables_stale_snapshot_and_streaming_raf_coalescing():
         document.getElementById('chkAutoRedact').checked = true;
         await document.getElementById('btnCopyPrompt').trigger('click');
         const badgeAfterOn = document.getElementById('redactCountBadge').textContent;
+        const sidMatch = badgeAfterOn.match(/\((S[A-Z0-9]+)\)/);
+        const firstSid = sidMatch ? sidMatch[1] : '';
 
         document.getElementById('chkAutoRedact').checked = false;
         await document.getElementById('btnCopyPrompt').trigger('click');
         const badgeAfterOff = document.getElementById('redactCountBadge').textContent;
 
-        document.getElementById('revInput').value = '回复 [联系电话-S1-1]';
-        await document.getElementById('btnRestoreRedact').trigger('click');
+        document.getElementById('revInput').value = `回复 [联系电话-${firstSid}-1]`;
+        await document.getElementById('btnRestoreOut').trigger('click');
         const revAfterClearedRestore = document.getElementById('revInput').value;
 
         // 2. N-P2-1: Rapid multi-chunk SSE stream coalesces intermediate paints via requestAnimationFrame
@@ -686,47 +691,216 @@ def test_web_ui_copy_disables_stale_snapshot_and_streaming_raf_coalescing():
         };
 
         const enc = new TextEncoder();
-        const chunks = [
-          'data: {"choices":[{"delta":{"content":"请致电 "}}]}\n\n',
-          'data: {"choices":[{"delta":{"content":"[联系"}}]}\n\n',
-          'data: {"choices":[{"delta":{"content":"电话-S2"}}]}\n\n',
-          'data: {"choices":[{"delta":{"content":"-1]"}}]}\n\n',
-          'data: {"choices":[{"delta":{"content":" 核实"}}]}\n\n',
-          'data: {"choices":[{"delta":{"content":"情况。"}}]}\n\n',
-          'data: [DONE]\n\n',
-        ];
-        let idx = 0;
-        window.fetch = async () => ({
-          ok: true,
-          body: {
-            getReader() {
-              return {
-                async read() {
-                  if (idx >= chunks.length) return { done: true };
-                  return { done: false, value: enc.encode(chunks[idx++]) };
-                },
-              };
+        window.fetch = async (_url, opts) => {
+          const reqBody = JSON.parse(opts.body);
+          const userMsg = reqBody.messages[1].content;
+          const m = userMsg.match(/\[联系电话-(S[A-Z0-9]+)-1\]/);
+          const liveSid = m ? m[1] : 'MISSING';
+          const chunks = [
+            'data: {"choices":[{"delta":{"content":"请致电 "}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"[联系"}}]}\n\n',
+            `data: {"choices":[{"delta":{"content":"电话-${liveSid}"}}]}\n\n`,
+            'data: {"choices":[{"delta":{"content":"-1]"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":" 核实"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"情况。"}}]}\n\n',
+            'data: [DONE]\n\n',
+          ];
+          let idx = 0;
+          return {
+            ok: true,
+            body: {
+              getReader() {
+                return {
+                  async read() {
+                    if (idx >= chunks.length) return { done: true };
+                    return { done: false, value: enc.encode(chunks[idx++]) };
+                  },
+                };
+              },
             },
-          },
-        });
+          };
+        };
 
         await document.getElementById('btnRunAi').trigger('click');
+
+        // 3. W-F1, W-F2, W-F3, W-F4: marker-shaped raw number, long custom prefix overlap, mixed-session refusal, ZWSP & NFD email
+        const wf1 = E.redactWithSession(
+          '号码[联系电话' + P.phone + ']保留[联系电话1]与[当事人甲]',
+          '备注［银行账号' + P.cardFw + '］',
+          ''
+        );
+        const wf2 = E.redactWithSession('特别联系号码前缀' + P.phone, '', '特别联系号码前缀13800');
+        const wf2Restored = E.restoreTextWithReport(wf2.redactedBody, wf2.snapshot).text;
+
+        const runB = E.redactWithSession('新稿电话' + P.phone2, '', '');
+        const bPh = runB.snapshot.entries[0].placeholder;
+        // Mixed draft containing BOTH a current-session token and a foreign-session token must ABORT without mutating!
+        const mixedIn = `原有标记${bPh}，另有他稿[联系电话-SFOREIGN-1]`;
+        const mixedRes = E.restoreTextWithReport(mixedIn, runB.snapshot, { abortOnCrossSession: true });
+
+        const wf4 = E.redactWithSession('电话138\u200B0000\u200B0001；e\u0301@e\u0301.invalid', '', '');
+        const wf4Restored = E.restoreTextWithReport(wf4.redactedBody, wf4.snapshot).text;
+
+        // 4. W-F5 (8-cp quote alias), W-F6 (400 identical repeated clauses), W-F8 (single-char '应')
+        const wf5 = E.runCompareAudit('案情简称\n😀😀😀“甲乙丙丁戊己”', '案情简称\n😀😀😀原文如下');
+        const rep400 = Array.from({ length: 400 }, () => '双方应当按照合同约定履行义务。');
+        const rev401 = ['本院另行开庭。', ...rep400.slice(0, 399), rep400[399] + '改'];
+        const wf6Aligned = E.alignParagraphs(rep400, rev401);
+        const wf6ExactPairs = wf6Aligned.filter((r) => r.type === 'pair' && r.a === r.b).length;
+        const wf8Ops = E.diffStrings('甲应离席', '乙应开庭', true);
+
+        // 5. A2 (replace_whole preserves original bold rPr on del run & emits pPrChange) & A5 (U+2028 -> <w:br/>)
+        const a2Blob = E.buildLegalDocxBlob('首段\n一、甲甲甲', '首段\n乙乙乙', 'redline');
+        const a5Blob = E.buildLegalDocxBlob('甲\u2028乙，请求受理。', '甲\u2028乙，请求驳回。', 'redline');
+        const a2B64 = Buffer.from(await a2Blob.arrayBuffer()).toString('base64');
+        const a5B64 = Buffer.from(await a5Blob.arrayBuffer()).toString('base64');
         return {
+          firstSid,
           badgeAfterOn,
           badgeAfterOff,
           revAfterClearedRestore,
           rafScheduled,
           writeCount,
           finalRev: revValue,
+          wf1Body: wf1.redactedBody,
+          wf1Note: wf1.redactedNote,
+          wf2Body: wf2.redactedBody,
+          wf2Restored,
+          sidB: runB.snapshot.sessionId,
+          mixedAborted: mixedRes.aborted,
+          mixedText: mixedRes.text,
+          mixedIn,
+          wf4Body: wf4.redactedBody,
+          wf4Restored,
+          wf5Status: wf5.status,
+          wf6ExactPairs,
+          wf8HasEqYing: wf8Ops.some((o) => o.op === 'eq' && o.text === '应'),
+          a2B64,
+          a5B64,
         };
         """,
-        {"phone": phone},
+        {"phone": phone, "phone2": phone2, "cardFw": card_fw},
     )
-    assert "S1" in out["badgeAfterOn"]
+    assert len(out["firstSid"]) == 7 and out["firstSid"].startswith("S") and out["firstSid"] != "S1"
     assert out["badgeAfterOff"] == "0 项映射"
-    assert out["revAfterClearedRestore"] == "回复 [联系电话-S1-1]"
-    # 6 content deltas in one burst coalesce to 1 pending RAF schedule (cancelled at stream end) + 1 init + 1 final write
+    assert out["revAfterClearedRestore"] == f"回复 [联系电话-{out['firstSid']}-1]"
     assert out["rafScheduled"] == 1
     assert out["writeCount"] <= 3
-    assert phone in out["finalRev"]
-    assert "[联系电话-" not in out["finalRev"]
+    assert phone in out["finalRev"] and "[联系电话-" not in out["finalRev"]
+
+    # W-F1
+    assert phone not in out["wf1Body"]
+    assert "[联系电话1]" in out["wf1Body"] and "[当事人甲]" in out["wf1Body"]
+    assert card_fw not in out["wf1Note"]
+    # W-F2
+    assert "000001" not in out["wf2Body"] and phone not in out["wf2Body"]
+    assert out["wf2Restored"] == "特别联系号码前缀" + phone
+    # W-F3
+    assert out["sidB"] != out["firstSid"] and out["sidB"] != "S2"
+    assert out["mixedAborted"] is True
+    assert out["mixedText"] == out["mixedIn"] and phone2 not in out["mixedText"]
+    # W-F4
+    assert "138\u200B0000\u200B0001" not in out["wf4Body"]
+    assert "e\u0301@e\u0301.invalid" not in out["wf4Body"]
+    assert out["wf4Restored"] == "电话138\u200B0000\u200B0001；e\u0301@e\u0301.invalid"
+    # W-F5 parity with Python
+    vmod = _load_verify()
+    assert vmod.verify_texts("案情简称\n😀😀😀“甲乙丙丁戊己”", "案情简称\n😀😀😀原文如下")["status"] == out["wf5Status"] == "PASS"
+    # W-F6 & W-F8
+    assert out["wf6ExactPairs"] == 399
+    assert out["wf8HasEqYing"] is True
+
+    # A2: deleted run in replace_whole keeps <w:b/> from original heading while inserted run is regular weight
+    import io
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(out["a2B64"])), "r") as zf:
+        root_a2 = etree.fromstring(zf.read("word/document.xml"))
+    paras_a2 = root_a2.findall(f".//{W}body/{W}p")
+    assert len(paras_a2) == 2
+    del_r = paras_a2[1].find(f".//{W}del/{W}r")
+    ins_r = paras_a2[1].find(f".//{W}ins/{W}r")
+    assert del_r is not None and del_r.find(f"{W}rPr/{W}b") is not None
+    assert ins_r is not None and ins_r.find(f"{W}rPr/{W}b") is None
+
+    # A5: U+2028 exported as in-paragraph <w:br/> rather than splitting into 2 paragraphs
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(out["a5B64"])), "r") as zf:
+        root_a5 = etree.fromstring(zf.read("word/document.xml"))
+    paras_a5 = root_a5.findall(f".//{W}body/{W}p")
+    assert len(paras_a5) == 1
+    assert paras_a5[0].find(f".//{W}br") is not None
+
+
+def test_web_zip64_fail_closed_and_opc_member_validation():
+    """Verify S-F3 (contradictory ZIP64 metadata rejected) & S-F7 (invalid OPC names rejected)."""
+    xml = (
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b"<w:body><w:p><w:r><w:t>ZIP64STRICT</w:t></w:r></w:p></w:body></w:document>"
+    )
+    good = _build_synthetic_zip64_eocd_docx(xml)
+    # Locate ZIP64 EOCD inside good buffer
+    z64_pos = good.index(b"PK\x06\x06")
+    eocd_pos = good.index(b"PK\x05\x06")
+
+    bad_rec_size = bytearray(good)
+    struct.pack_into("<Q", bad_rec_size, z64_pos + 4, 9999)
+
+    bad_disk = bytearray(good)
+    struct.pack_into("<I", bad_disk, z64_pos + 16, 1)
+
+    bad_cd_size = bytearray(good)
+    struct.pack_into("<Q", bad_cd_size, z64_pos + 40, 0)
+
+    bad_classic_mismatch = bytearray(good)
+    struct.pack_into("<H", bad_classic_mismatch, eocd_pos + 10, 2)  # non-sentinel classic count != 1
+
+    import io
+    buf_lead_slash = io.BytesIO()
+    with zipfile.ZipFile(buf_lead_slash, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+        zf.writestr("/word/bad.xml", b"x")
+
+    buf_pct_unres = io.BytesIO()
+    with zipfile.ZipFile(buf_pct_unres, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+        zf.writestr("word/%41.xml", b"x")
+
+    buf_valid_pct = io.BytesIO()
+    with zipfile.ZipFile(buf_valid_pct, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+        zf.writestr("word/media/%E6%B5%8B.bin", b"ok")
+
+    out = _run_web_js(
+        r"""
+        const toBuf = (b64) => {
+          const u = Buffer.from(b64, 'base64');
+          return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+        };
+        const tryRead = async (b64) => {
+          try { return { ok: true, text: await E.readDocxTextFromBuffer(toBuf(b64)) }; }
+          catch (e) { return { ok: false, err: e.message }; }
+        };
+        return {
+          good: await tryRead(P.good),
+          badRecSize: await tryRead(P.badRecSize),
+          badDisk: await tryRead(P.badDisk),
+          badCdSize: await tryRead(P.badCdSize),
+          badClassic: await tryRead(P.badClassic),
+          leadSlash: await tryRead(P.leadSlash),
+          pctUnres: await tryRead(P.pctUnres),
+          validPct: await tryRead(P.validPct),
+        };
+        """,
+        {
+            "good": base64.b64encode(good).decode("ascii"),
+            "badRecSize": base64.b64encode(bytes(bad_rec_size)).decode("ascii"),
+            "badDisk": base64.b64encode(bytes(bad_disk)).decode("ascii"),
+            "badCdSize": base64.b64encode(bytes(bad_cd_size)).decode("ascii"),
+            "badClassic": base64.b64encode(bytes(bad_classic_mismatch)).decode("ascii"),
+            "leadSlash": base64.b64encode(buf_lead_slash.getvalue()).decode("ascii"),
+            "pctUnres": base64.b64encode(buf_pct_unres.getvalue()).decode("ascii"),
+            "validPct": base64.b64encode(buf_valid_pct.getvalue()).decode("ascii"),
+        },
+    )
+    assert out["good"] == {"ok": True, "text": "ZIP64STRICT"}
+    assert out["validPct"] == {"ok": True, "text": "ZIP64STRICT"}
+    for key in ("badRecSize", "badDisk", "badCdSize", "badClassic", "leadSlash", "pctUnres"):
+        assert out[key]["ok"] is False, f"Expected failure for {key}, got {out[key]}"

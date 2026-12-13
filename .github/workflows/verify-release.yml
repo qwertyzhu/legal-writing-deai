@@ -1,0 +1,75 @@
+name: Verify Published Release Checksums
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify (e.g. v0.3.4)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          TAG="${INPUT_TAG:-$RELEASE_TAG}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Rebuild reproducible artifacts from tag
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python scripts/build_web_tool.py --check
+          python scripts/pack_skill.py --expect-version "$VERSION" --output-dir rebuilt
+
+      - name: Download published Release assets and verify bit-for-bit equality
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p published
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --dir published \
+            --pattern "legal-writing-deai.html" \
+            --pattern "legal-writing-deai.skill" \
+            --pattern "legal-writing-deai-skillhub.zip" \
+            --pattern "SHA256SUMS.txt"
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          rebuilt_sums = (Path("rebuilt") / "SHA256SUMS.txt").read_bytes()
+          pub_sums = (Path("published") / "SHA256SUMS.txt").read_bytes()
+          assert rebuilt_sums == pub_sums, "SHA256SUMS.txt mismatch between tag rebuild and published release!"
+          for fname in ("legal-writing-deai.skill", "legal-writing-deai-skillhub.zip", "legal-writing-deai.html"):
+              h_reb = hashlib.sha256((Path("rebuilt") / fname).read_bytes()).hexdigest().upper()
+              h_pub = hashlib.sha256((Path("published") / fname).read_bytes()).hexdigest().upper()
+              assert h_reb == h_pub, f"Asset mismatch for {fname}: rebuilt={h_reb} != published={h_pub}"
+              print(f"VERIFIED MATCH: {fname} -> {h_pub}")
+          PY

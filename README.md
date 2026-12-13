@@ -64,7 +64,7 @@ flowchart LR
 
 ### 4. 独立单文件离线 HTML 小工具（手机 / 电脑免安装 · 零外链 CDN）
 
-不会用命令行或外出开庭时，只需一份 **约 138 KB 的纯自包含单文件 HTML**：
+不会用命令行或外出开庭时，只需一份 **约 150 KB 的纯自包含单文件 HTML**：
 - **单独下载双击即用**：在 [GitHub Releases](https://github.com/qwertyzhu/legal-writing-deai/releases/latest) 下载 `legal-writing-deai.html`（或直接打开仓库内的 [`docs/index.html`](docs/index.html) / [`skills/legal-writing-deai/assets/legal-writing-deai.html`](skills/legal-writing-deai/assets/legal-writing-deai.html)），传到手机或电脑断网均可运行，**100% 零外链 CDN**；
 - **完整内嵌四大离线/联网引擎**：
   1. **12 类全领域体例 + 三档力度 + 前置本地脱敏/还原盾**（身份证/信用代码/手机/银行卡/邮箱/自定义主体全在本地内存处理）；
@@ -89,7 +89,7 @@ Skill 完整自包含在 [`skills/legal-writing-deai/`](skills/legal-writing-dea
   ```bash
   python scripts/pack_skill.py --output-dir dist
   skillhub publish --dry-run dist/legal-writing-deai-skillhub.zip
-  skillhub publish dist/legal-writing-deai-skillhub.zip --changelog "v0.3.3: 修复独立 HTML 移动端窄屏三段式 Tab 重叠与截断，同步发布全端可复现归档"
+  skillhub publish dist/legal-writing-deai-skillhub.zip --changelog "v0.3.4: 清零终审全部 3 P0 / 10 P1 / 6 P2（脱敏区间合并与随机批次、A1/A2 格式回归、fail-closed ZIP64 与 Myers 对齐）"
   ```
 - **Claude Code / Antigravity / OpenCode / DeepSeek Harness**：将 `skills/legal-writing-deai/` 复制到对应平台的全局 `skills/` 目录（或项目 `.claude/skills/`），或通过 `magpie library` 统一分发。
 - **Codex**：直接指向本仓库的 `skills/legal-writing-deai` 目录安装，或下载 Release 中的 `legal-writing-deai.skill` 归档（配合 `SHA256SUMS.txt` 校验）。

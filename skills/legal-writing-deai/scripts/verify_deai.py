@@ -17,6 +17,7 @@ import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass
 import json
+import lzma
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -37,6 +39,59 @@ MAX_XML_DEPTH = 512
 
 class DeaiInputError(ValueError):
     """Controlled error raised on malformed inputs, budget limits, or unsafe paths."""
+
+
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_ZIP_DECOMPRESS_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, OSError, RuntimeError, ValueError)
+_UNRESERVED_ASCII_BYTES = set(
+    list(range(0x41, 0x5B)) + list(range(0x61, 0x7B)) + list(range(0x30, 0x3A)) + [0x2D, 0x2E, 0x5F, 0x7E]
+)
+
+
+def _opc_ascii_lower(name: str) -> str:
+    return name.translate(_ASCII_LOWER_TRANS)
+
+
+def _read_raw_local_name_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """Read raw ZIP local-header filename bytes so Windows Python zipfile cannot silently rewrite '\\' to '/'."""
+    fp = zf.fp
+    if fp is None:
+        return info.filename.encode("utf-8", errors="replace")
+    pos = fp.tell()
+    try:
+        fp.seek(info.header_offset)
+        hdr = fp.read(30)
+        if len(hdr) == 30 and hdr[:4] == b"PK\x03\x04":
+            nlen = int.from_bytes(hdr[26:28], "little")
+            return fp.read(nlen)
+        return info.filename.encode("utf-8", errors="replace")
+    finally:
+        fp.seek(pos)
+
+
+def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None:
+    if raw_bytes is not None and b"\\" in raw_bytes:
+        raise DeaiInputError(f"DOCX archive contains backslash in raw OPC ZIP member name: {name!r}")
+    if not name or name.startswith("/") or name.endswith("/") or "\\" in name:
+        raise DeaiInputError(f"DOCX archive contains invalid OPC ZIP member name: {name!r}")
+    if any(ord(ch) > 0x7F or ord(ch) < 0x20 for ch in name):
+        raise DeaiInputError(f"DOCX archive contains non-ASCII or control char in OPC ZIP member name: {name!r}")
+    for seg in name.split("/"):
+        if not seg or seg in (".", ".."):
+            raise DeaiInputError(f"DOCX archive contains invalid OPC path segment in member name: {name!r}")
+    idx = 0
+    while True:
+        idx = name.find("%", idx)
+        if idx < 0:
+            break
+        if idx + 2 >= len(name):
+            raise DeaiInputError(f"DOCX archive contains truncated percent-escape in OPC member name: {name!r}")
+        hex_pair = name[idx + 1 : idx + 3]
+        if not all(ch in "0123456789abcdefABCDEF" for ch in hex_pair):
+            raise DeaiInputError(f"DOCX archive contains invalid percent-escape in OPC member name: {name!r}")
+        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES:
+            raise DeaiInputError(f"DOCX archive contains percent-encoded unreserved char in OPC member name: {name!r}")
+        idx += 3
 
 
 # ---------------------------------------------------------------------------
@@ -299,17 +354,25 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
-def _read_zip_member_bounded(zf: zipfile.ZipFile, member_name: str, cap: int) -> bytes:
-    try:
-        info = zf.getinfo(member_name)
-    except KeyError as exc:
-        raise DeaiInputError(f"DOCX archive is missing required part: {member_name}") from exc
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str | zipfile.ZipInfo, cap: int) -> bytes:
+    if isinstance(member, zipfile.ZipInfo):
+        info = member
+        member_name = info.filename
+    else:
+        member_name = member
+        try:
+            info = zf.getinfo(member_name)
+        except KeyError as exc:
+            raise DeaiInputError(f"DOCX archive is missing required part: {member_name}") from exc
     if info.file_size > cap:
         raise DeaiInputError(
             f"DOCX part {member_name} declared size ({info.file_size} bytes) exceeds limit ({cap} bytes)"
         )
-    with zf.open(info, "r") as stream:
-        data = stream.read(cap + 1)
+    try:
+        with zf.open(info, "r") as stream:
+            data = stream.read(cap + 1)
+    except _ZIP_DECOMPRESS_ERRORS as exc:
+        raise DeaiInputError(f"Failed reading DOCX part {member_name}: {exc}") from exc
     if len(data) > cap:
         raise DeaiInputError(f"DOCX part {member_name} uncompressed output exceeds limit ({cap} bytes)")
     return data
@@ -343,18 +406,22 @@ def extract_docx_text(path: Path) -> str:
                 raise DeaiInputError(
                     f"DOCX archive {path} has {len(infos)} entries, exceeding limit ({MAX_DOCX_ENTRIES})"
                 )
-            seen_lower: set[str] = set()
+            opc_infos: dict[str, zipfile.ZipInfo] = {}
             for info in infos:
-                norm_name = info.filename.lower()
-                if norm_name in seen_lower:
+                _validate_opc_member_name(info.filename, _read_raw_local_name_bytes(zf, info))
+                norm_name = _opc_ascii_lower(info.filename)
+                if norm_name in opc_infos:
                     raise DeaiInputError(
                         f"DOCX archive {path} contains duplicate or OPC-colliding ZIP entry: {info.filename}"
                     )
-                seen_lower.add(norm_name)
-            xml_bytes = _read_zip_member_bounded(zf, "word/document.xml", MAX_DOCX_XML_BYTES)
+                opc_infos[norm_name] = info
+            doc_info = opc_infos.get("word/document.xml")
+            if doc_info is None:
+                raise DeaiInputError("DOCX archive is missing required part: word/document.xml")
+            xml_bytes = _read_zip_member_bounded(zf, doc_info, MAX_DOCX_XML_BYTES)
     except DeaiInputError:
         raise
-    except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
+    except _ZIP_DECOMPRESS_ERRORS as exc:
         raise DeaiInputError(f"Invalid or unreadable DOCX archive {path}: {exc}") from exc
 
     try:

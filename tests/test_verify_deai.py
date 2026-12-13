@@ -354,3 +354,46 @@ def test_uppercase_rmb_single_yuan_and_jiao_fen_and_duplicate_zip_rejection(tmp_
         zf.writestr("word/document.xml", xml1.encode("utf-8"))
         zf.writestr("word/document.xml", xml2.encode("utf-8"))
     assert vmod.main(["--audit-only", str(dup)]) == 3
+
+
+def test_corrupt_deflate_case_variant_and_opc_name_validation(tmp_path: Path):
+    xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>大小写合规测试</w:t></w:r></w:p></w:body></w:document>'
+
+    # S-F4: single uppercase WORD/DOCUMENT.XML reads identically to lowercase
+    upper = tmp_path / "upper.docx"
+    with zipfile.ZipFile(upper, "w") as zf:
+        zf.writestr("WORD/DOCUMENT.XML", xml.encode("utf-8"))
+        zf.writestr("word/media/%E6%B5%8B.bin", b"ok")  # valid percent-escaped UTF-8 allowed (S-F7)
+    assert vmod.extract_docx_text(upper) == "大小写合规测试"
+
+    # S-F1: corrupted DEFLATE stream in word/document.xml returns controlled exit 3 (no zlib.error traceback)
+    bad_deflate = tmp_path / "bad_deflate.docx"
+    with zipfile.ZipFile(bad_deflate, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", (xml * 5).encode("utf-8"))
+    raw = bytearray(bad_deflate.read_bytes())
+    idx = raw.find(b"word/document.xml")
+    assert idx > 0
+    data_off = idx + len(b"word/document.xml")
+    # Set invalid DEFLATE block type (bits 1..2 = 0b11 -> 0x06) on first payload byte
+    raw[data_off] = (raw[data_off] & 0xF9) | 0x06
+    bad_deflate.write_bytes(bytes(raw))
+    assert vmod.main(["--audit-only", str(bad_deflate)]) == 3
+
+    # S-F7: reject leading slash, backslash, percent-encoded unreserved ASCII, and raw non-ASCII
+    for tag, bad_name in (
+        ("lead_slash", "/word/extra.xml"),
+        ("pct_unreserved", "word/%41.xml"),
+        ("non_ascii", "word/Ä.bin"),
+    ):
+        p = tmp_path / f"opc_{tag}.docx"
+        with zipfile.ZipFile(p, "w") as zf:
+            zf.writestr("word/document.xml", xml.encode("utf-8"))
+            zf.writestr(bad_name, b"x")
+        assert vmod.main(["--audit-only", str(p)]) == 3, f"Expected exit 3 for invalid OPC name {bad_name}"
+
+    p_bs = tmp_path / "opc_backslash.docx"
+    with zipfile.ZipFile(p_bs, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode("utf-8"))
+        zf.writestr("word/bslash.xml", b"x")
+    p_bs.write_bytes(p_bs.read_bytes().replace(b"word/bslash.xml", b"word\\bslash.xml"))
+    assert vmod.main(["--audit-only", str(p_bs)]) == 3
