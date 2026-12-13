@@ -675,7 +675,7 @@ ins.d-ins {
 
   // ---------------- Section Stripping ----------------
   function findReviewSection(text) {
-    return text.match(/^[^\S\r\n\u2028\u2029]*(?:#{1,4}[^\S\r\n\u2028\u2029]*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改(?:清单)?(?:\*\*)?[^\S\r\n\u2028\u2029]*$/m);
+    return text.match(/^[^\S\r\n\u2028\u2029]*(?:#{1,4}[^\S\r\n\u2028\u2029]*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改(?:清单)?(?:\*\*)?(?:[^\S\r\n\u2028\u2029]+#+|[^\S\r\n\u2028\u2029]*[：:][^\S\r\n\u2028\u2029]*无[。.]?)?[^\S\r\n\u2028\u2029]*$/m);
   }
 
   function extractFirstSection(rawText) {

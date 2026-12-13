@@ -1075,6 +1075,27 @@ def test_word_exports_keep_a_clause_that_starts_like_the_review_heading():
         ]
 
 
+def test_word_exports_strip_markdown_review_headings_with_same_line_suffixes():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const out = [];
+        for (const heading of ['## 第二部分：可能影响法律含义的修改 ##\n审阅附注', '**第二部分：可能影响法律含义的修改清单**：无']) {
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob('正式条款', '正式条款\n'+heading, mode);
+            out.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return out;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == ["正式条款"]
+
+
 def test_review_zip_local_header_integrity_and_opc_names():
     import io
 
