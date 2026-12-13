@@ -906,6 +906,247 @@ def test_web_zip64_fail_closed_and_opc_member_validation():
         assert out[key]["ok"] is False, f"Expected failure for {key}, got {out[key]}"
 
 
+def test_review_redaction_uses_one_restore_grammar_and_strict_byok():
+    out = _run_web_js(
+        r"""
+        const el = (id) => document.getElementById(id);
+        el('origInput').value = '[联系电话-'+P[0]+'-1] [联系电话-SABCDEF-'+P[2]+'] ［电话１２３］';
+        el('customNote').value = '［联系电话-'+P[1]+'-１］';
+        el('chkAutoRedact').checked = true;
+        await el('btnCopyPrompt').trigger('click');
+        const copied = navigator.clipboard._text;
+        el('apiBaseUrl').value = 'https://example.invalid/v1';
+        localStorage.setItem('deai_byok_cfg', JSON.stringify({baseUrl:'https://example.invalid/v1', model:'test'}));
+        const session = E.redactWithSession(P[2], '', '');
+        const ph = session.redactedBody;
+        const bad = [ph+' ［'+ph.slice(1), ph+' [联系电话-SFOREIGN-10000]', ph+' '+ph];
+        const strict = bad.map(s => E.restoreTextWithReport(s, session.snapshot, {abortOnCrossSession:true}));
+        const text = 'e@e.exámple；e@e.éxample；138\u200B\u200B\u200B0000\u200B0001';
+        const hidden = E.redactWithSession(text, '', '');
+        const restored = E.restoreTextWithReport(hidden.redactedBody, hidden.snapshot, {abortOnCrossSession:true});
+        let sent, reply;
+        window.fetch = async (_url, opts) => {
+          sent = JSON.parse(opts.body).messages[1].content;
+          const token = sent.match(/\[联系电话-S[A-Z0-9]+-1\]/)[0];
+          reply = token+' '+token;
+          let once = false;
+          return {ok:true,body:{getReader(){return {async read(){
+            if (once) return {done:true};
+            once = true;
+            return {done:false,value:new TextEncoder().encode('data: '+JSON.stringify({choices:[{delta:{content:reply}}]})+'\n')};
+          }};}}};
+        };
+        await el('btnRunAi').trigger('click');
+        return {copied, sent, bad, strict, text, hidden:hidden.redactedBody, restored:restored.text, reply, final:el('revInput').value};
+        """,
+        ["138" + "00000001", "139" + "00000001", "138" + "00000002"],
+    )
+    for outbound in (out["copied"], out["sent"]):
+        assert all(number not in outbound for number in ("138" + "00000001", "139" + "00000001", "138" + "00000002"))
+        assert "［电话１２３］" in outbound
+    assert all(r["aborted"] and r["text"] == s for s, r in zip(out["bad"], out["strict"]))
+    assert "@" not in out["hidden"] and "0001" not in out["hidden"]
+    assert out["restored"] == out["text"]
+    assert out["reply"] and out["final"] == out["reply"]
+
+
+def test_byok_review_table_quotes_do_not_count_as_body_placeholders():
+    out = _run_web_js(
+        r"""
+        const el = id => document.getElementById(id);
+        el('origInput').value = P;
+        el('chkAutoRedact').checked = true;
+        localStorage.setItem('deai_byok_cfg', JSON.stringify({baseUrl:'https://example.invalid', model:'test'}));
+        const results = [];
+        for (const mode of ['quote', 'duplicate', 'foreign']) {
+          let reply, expected;
+          window.fetch = async (_url, opts) => {
+            const p = JSON.parse(opts.body).messages[1].content.match(/\[联系电话-S[A-Z0-9]+-1\]/)[0];
+            const draft = '第一部分：修改后的完整文书\n联系电话：'+p+(mode === 'duplicate' ? ' '+p : '');
+            const review = '\n第二部分：可能影响法律含义的修改\n| 原文 | 改后 |\n| '+p+' | '+p+' |';
+            reply = draft+review+(mode === 'foreign' ? ' [联系电话-SFOREIGN-1]' : '');
+            expected = mode === 'quote' ? reply.split(p).join(P) : reply;
+            let done = false;
+            return {ok:true,body:{getReader(){return {async read(){
+              if (done) return {done:true};
+              done = true;
+              return {done:false,value:new TextEncoder().encode('data: '+JSON.stringify({choices:[{delta:{content:reply}}]})+'\n')};
+            }};}}};
+          };
+          await el('btnRunAi').trigger('click');
+          results.push({mode, actual:el('revInput').value, expected});
+        }
+        return results;
+        """,
+        "138" + "00000001",
+    )
+    for case in out:
+        assert case["actual"] == case["expected"], case["mode"]
+
+
+def test_review_web_export_soft_sections_and_format_changes():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const section = '第一部分：修改后的完整文书\u2028保留\u2028条款\n第二部分：可能影响法律含义的修改\n略';
+        const b64 = async (a,b,mode) => Buffer.from(await E.buildLegalDocxBlob(a,b,mode).arrayBuffer()).toString('base64');
+        let empty = false;
+        try { E.buildLegalDocxBlob('', section.replace('保留\u2028条款',''), 'clean'); }
+        catch (e) { empty = /正文/.test(e.message); }
+        const clauses = Array(430).fill('双方应按约履行。');
+        const rows = E.alignParagraphs(['甲项',...clauses,'乙项'], ['乙项',...clauses,'甲项']);
+        return {
+          clean: await b64('',section,'clean'),
+          red: await b64('原始\u2028条款',section,'redline'),
+          style: await b64('一份原始诉状标题','一份原始诉状标题已修改并将标题全长增加到超出三十二个字符的限定范围之外','redline'),
+          edges: await b64('','甲\u2028\n\u2028乙','clean'),
+          empty, exact:rows.filter(r=>r.a==='双方应按约履行。' && r.a===r.b).length
+        };
+        """
+    )
+
+    def tree(key):
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(out[key]))) as zf:
+            return etree.fromstring(zf.read("word/document.xml"))
+
+    ns = {"w": W_URI}
+    for key in ("clean", "red"):
+        root = tree(key)
+        assert root.xpath("//w:t/text()", namespaces=ns) == ["保留", "条款"]
+        assert root.xpath("//w:br[not(ancestor::w:del)]", namespaces=ns)
+    red = tree("red")
+    assert red.xpath("//w:delText/text()", namespaces=ns) == ["原始"]
+    assert len(tree("edges").findall(f".//{W}br")) == 2
+    assert out["empty"] and out["exact"] == 430
+    style = tree("style")
+    change = style.find(f".//{W}rPrChange")
+    assert change is not None and set(change.attrib) == {f"{W}{a}" for a in ("id", "author", "date")}
+    assert change.find(f"{W}rPr/{W}b") is not None
+    assert change.find(f"{W}rPr/{W}sz").get(f"{W}val") == "32"
+    assert change.getparent().find(f"{W}sz").get(f"{W}val") == "24"
+
+
+def test_word_exports_exclude_review_after_a_wrapped_heading():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const out = [];
+        for (const br of ['\n','\u2028']) {
+          const draft = '第一部分：修改后的完整文书\n正式\u2028条款\n第二部分：'+br+'可能影响法律含义的修改\n审阅附注';
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob('原始\u2028条款', draft, mode);
+            out.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return out;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == ["正式", "条款"]
+        assert len(list(root.iter(f"{W}br"))) == 1
+
+
+def test_word_exports_keep_a_clause_that_starts_like_the_review_heading():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const clause = '可能影响法律含义的修改须经双方书面确认。';
+        const draft = '序言\n第二部分：\n'+clause+'\n继续履行。';
+        const result = [];
+        for (const review of ['', '\n**第二部分：可能影响法律含义的修改清单**\n审阅附注']) {
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob(draft, draft+review, mode);
+            result.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return result;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == [
+            "序言", "第二部分：", "可能影响法律含义的修改须经双方书面确认。", "继续履行。",
+        ]
+
+
+def test_word_exports_strip_markdown_review_headings_with_same_line_suffixes():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const out = [];
+        for (const heading of ['## 第二部分：可能影响法律含义的修改 ##\n审阅附注', '**第二部分：可能影响法律含义的修改清单**：无']) {
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob('正式条款', '正式条款\n'+heading, mode);
+            out.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return out;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == ["正式条款"]
+
+
+def test_review_zip_local_header_integrity_and_opc_names():
+    import io
+
+    xml = f'<w:document xmlns:w="{W_URI}"><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>'.encode()
+
+    class NonSeekable(io.BytesIO):
+        def seek(self, *_):
+            raise io.UnsupportedOperation("not seekable")
+
+    def archive(extra=None, *, descriptor=False, zip64=False):
+        buffer = NonSeekable() if descriptor else io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            with zf.open("word/document.xml", "w", force_zip64=zip64) as entry:
+                entry.write(xml)
+            if extra:
+                zf.writestr(extra, b"")
+        return buffer.getvalue()
+
+    bad_name, bad_method, bad_crc = (bytearray(archive()) for _ in range(3))
+    bad_name[30] = ord("W")
+    bad_method[8] = 8
+    bad_crc[14] ^= 1
+    fixtures = {
+        "valid": archive("[Content_Types].xml"),
+        "escape": archive("word/a%20b.bin"),
+        "descriptor": archive(descriptor=True),
+        "descriptor64": archive(descriptor=True, zip64=True),
+        "space": archive("word/a b.bin"),
+        "slash": archive("word/a%2Fb.bin"),
+        "dot": archive("word/a."),
+        "name": bad_name,
+        "method": bad_method,
+        "crc": bad_crc,
+    }
+    out = _run_web_js(
+        r"""
+        const out = {};
+        for (const [k,v] of Object.entries(P)) {
+          const b = Buffer.from(v, 'base64');
+          try { out[k] = await E.readDocxTextFromBuffer(b.buffer.slice(b.byteOffset,b.byteOffset+b.length)); }
+          catch (e) { out[k] = e.message; }
+        }
+        return out;
+        """,
+        {k: base64.b64encode(v).decode("ascii") for k, v in fixtures.items()},
+    )
+    assert all(out[k] == "正文" for k in ("valid", "escape", "descriptor", "descriptor64"))
+    assert all("OPC" in out[k] for k in ("space", "slash", "dot"))
+    assert all("本地头与中央目录" in out[k] for k in ("name", "method", "crc"))
+
+
 def test_v035_web_audit_parity_volume_page_contract_clause_and_month_day():
     base = (
         "2025年3月18日签订合同，同年5月12日交付，5月20日验收合格后30日内付款。"

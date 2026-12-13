@@ -2,7 +2,9 @@ name: Verify Published Release Checksums
 
 on:
   release:
-    types: [published]
+    types: [published, edited]
+  schedule:
+    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       tag:
@@ -23,8 +25,13 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${INPUT_TAG:-$RELEASE_TAG}"
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $TAG" >&2
             exit 1
@@ -52,9 +59,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          expected="$(printf '%s\n' SHA256SUMS.txt legal-writing-deai.html legal-writing-deai.skill legal-writing-deai-skillhub.zip | LC_ALL=C sort)"
+          actual="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort)"
+          if [[ "$actual" != "$expected" ]]; then
+            printf 'Unexpected release asset list for %s:\n%s\n' "$TAG" "$actual" >&2
+            exit 1
+          fi
           mkdir -p published
           gh release download "$TAG" \
-            --repo "${{ github.repository }}" \
+            --repo "$GITHUB_REPOSITORY" \
             --dir published \
             --pattern "legal-writing-deai.html" \
             --pattern "legal-writing-deai.skill" \

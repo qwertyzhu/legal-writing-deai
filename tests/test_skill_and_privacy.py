@@ -17,6 +17,28 @@ PACK_SCRIPT = ROOT / "scripts" / "pack_skill.py"
 BUILD_WEB_SCRIPT = ROOT / "scripts" / "build_web_tool.py"
 EXPORT_SCRIPT = SKILL_DIR / "scripts" / "export_prompts.py"
 
+
+def test_release_rechecks_asset_inventory_after_publication(tmp_path):
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("Bash is needed to exercise the release workflow")
+    workflow = (ROOT / ".github/workflows/verify-release.yml").read_text(encoding="utf-8")
+    assert "types: [published, edited]" in workflow
+    assert re.search(r"^  schedule:", workflow, re.M)
+    inventory = workflow.split("          expected=", 1)[1].split("          mkdir -p published", 1)[0]
+    script = (
+        'gh() { printf "%s\\n" "$@">/dev/null; printf "%s\\n" "$FIXTURE_ASSETS"; }\n'
+        "          expected=" + inventory
+    )
+    names = ["legal-writing-deai.html", "legal-writing-deai.skill", "legal-writing-deai-skillhub.zip", "SHA256SUMS.txt"]
+    for listed, expected in ((names, 0), (names + ["extra.zip"], 1), (names[:-1], 1)):
+        result = subprocess.run(
+            [bash, "-c", script], cwd=tmp_path,
+            env={"FIXTURE_ASSETS": "\n".join(listed), "TAG": "v0.3.4", "GITHUB_REPOSITORY": "test/repo"},
+            capture_output=True, text=True, check=False,
+        )
+        assert result.returncode == expected, result.stderr
+
 ORIGINAL_SEVEN_RULES = [
     "目标：使文书接近经验丰富的中国诉讼律师实际撰写的风格，而不是AI生成的法律分析报告。",
     "1. 删除空话、套话、宣传性表达、机械排比及无意义的总结。",

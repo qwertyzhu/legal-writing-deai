@@ -6,6 +6,7 @@ import sys
 import zipfile
 
 from docx import Document
+from docx.oxml import OxmlElement
 from lxml import etree
 import pytest
 
@@ -40,6 +41,94 @@ def _make_sample_docx(path: Path, paragraphs: list[str], *, with_table: bool = F
         tbl.cell(0, 1).text = "充分证明了原告的履约诚意"
     doc.save(path)
     return path
+
+
+def test_overbudget_crossed_unique_anchors_preserve_repeated_formatting(tmp_path):
+    repeated = ["双方须按约履行。"] * 499
+    original = ["甲项", *repeated, "乙项"]
+    revised = ["乙项", *repeated, "甲项"]
+    src = _make_sample_docx(tmp_path / "orig.docx", original)
+    doc = Document(src)
+    doc.paragraphs[2].runs[0].bold = True
+    doc.save(src)
+    text = tmp_path / "rev.txt"
+    text.write_text("\n".join(revised), encoding="utf-8")
+    red, clean = tmp_path / "red.docx", tmp_path / "clean.docx"
+    assert tc.main([str(src), str(text), "-o", str(red), "--clean-output", str(clean)]) == 0
+    result = Document(clean)
+    assert [p.text for p in result.paragraphs] == revised
+    assert result.paragraphs[2].runs[0].bold is True
+
+
+def test_overbudget_repeated_paragraphs_pair_an_edit_in_a_single_cell(tmp_path):
+    repeated = "双方须按约履行。"
+    original = "被告应于三日内提交书面意见。"
+    revised = "被告应于五日内提交书面意见。"
+    doc = Document()
+    for _ in range(250):
+        doc.add_paragraph(repeated)
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = original
+    for _ in range(249):
+        doc.add_paragraph(repeated)
+    doc.add_paragraph("原结语")
+    src = tmp_path / "original.docx"
+    doc.save(src)
+    text, red, clean = (tmp_path / name for name in ("revised.txt", "red.docx", "clean.docx"))
+    text.write_text("\n".join(["新导语", *([repeated] * 250), revised, *([repeated] * 249), "新结语"]), encoding="utf-8")
+
+    assert tc.main([str(src), str(text), "--include-tables", "-o", str(red), "--clean-output", str(clean)]) == 0
+    assert Document(clean).tables[0].cell(0, 0).text == revised
+    with zipfile.ZipFile(red) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    assert root.findtext(f".//{W}tc/{W}p/{W}del/{W}r/{W}delText") == "三"
+    assert root.findtext(f".//{W}tc/{W}p/{W}ins/{W}r/{W}t") == "五"
+
+
+def test_overbudget_exact_alignment_preserves_an_unchanged_hyperlink(tmp_path):
+    protected = "请参阅本合同附件一"
+    pad = ["双方须按约履行。"] * 251
+    shared = ["固定甲", *pad, "中间固定段", *pad]
+    original = ["重复条款", "补充四", "补充二", protected, "补充三", *shared, "原结语"]
+    revised = [protected, "重复条款", "补充二", "补充四", "补充一", "重复条款", "请参阅本合同附件二", *shared, "新结语"]
+    doc = Document()
+    for clause in original:
+        para = doc.add_paragraph(clause)
+        if clause == protected:
+            link = OxmlElement("w:hyperlink")
+            link.append(para.runs[0]._r)
+            para._p.append(link)
+    src, text, red, clean = (tmp_path / name for name in ("orig.docx", "rev.txt", "red.docx", "clean.docx"))
+    doc.save(src)
+    text.write_text("\n".join(revised), encoding="utf-8")
+
+    assert tc.main([str(src), str(text), "-o", str(red), "--clean-output", str(clean)]) == 0
+    with zipfile.ZipFile(clean) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    assert [tc.extract_paragraph_text(p) for p in root.findall(f"{W}body/{W}p")] == revised
+    assert root.findtext(f".//{W}hyperlink/{W}r/{W}t") == protected
+
+
+def test_bad_local_zip_offset_is_a_controlled_input_error(tmp_path, monkeypatch, capsys):
+    src = _make_sample_docx(tmp_path / "orig.docx", ["安全对照"])
+    original = zipfile.ZipFile.infolist
+
+    def bad_offset(zf):
+        infos = original(zf)
+        infos[0].header_offset = -1
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", bad_offset)
+    assert tc.main([str(src), "--dump-paragraphs", str(tmp_path / "dump.json")]) == 2
+    stderr = capsys.readouterr().err
+    assert "local-header offset" in stderr and "Traceback" not in stderr
+
+
+@pytest.mark.parametrize("part", ["word/a b.bin", "word/a%2Fb.bin", "word/a."])
+def test_review_rejects_noncanonical_opc_parts(tmp_path, part):
+    src = _make_sample_docx(tmp_path / "orig.docx", ["对照"])
+    with zipfile.ZipFile(src, "a") as zf:
+        zf.writestr(part, b"")
+    assert tc.main([str(src), "--dump-paragraphs", str(tmp_path / "dump.json")]) == 2
 
 
 def test_edits_json_redline_comments_and_clean_bidirectional(tmp_path: Path):

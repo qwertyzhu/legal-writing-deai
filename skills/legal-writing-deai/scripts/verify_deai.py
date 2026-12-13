@@ -53,18 +53,24 @@ def _opc_ascii_lower(name: str) -> str:
 
 
 def _read_raw_local_name_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    """Read raw ZIP local-header filename bytes so Windows Python zipfile cannot silently rewrite '\\' to '/'."""
+    """Read and validate the raw local-header filename before using the central name."""
     fp = zf.fp
-    if fp is None:
-        return info.filename.encode("utf-8", errors="replace")
+    if fp is None or not 0 <= info.header_offset <= zf.start_dir - 30:
+        raise DeaiInputError(f"Invalid ZIP local-header offset for {info.filename!r}")
     pos = fp.tell()
     try:
         fp.seek(info.header_offset)
         hdr = fp.read(30)
-        if len(hdr) == 30 and hdr[:4] == b"PK\x03\x04":
-            nlen = int.from_bytes(hdr[26:28], "little")
-            return fp.read(nlen)
-        return info.filename.encode("utf-8", errors="replace")
+        if len(hdr) != 30 or hdr[:4] != b"PK\x03\x04":
+            raise DeaiInputError(f"Invalid ZIP local header for {info.filename!r}")
+        nlen = int.from_bytes(hdr[26:28], "little")
+        xlen = int.from_bytes(hdr[28:30], "little")
+        if info.header_offset + 30 + nlen + xlen + info.compress_size > zf.start_dir:
+            raise DeaiInputError(f"ZIP local entry exceeds archive bounds: {info.filename!r}")
+        raw = fp.read(nlen)
+        if len(raw) != nlen or info.orig_filename != info.filename or raw != info.orig_filename.encode("ascii", errors="replace"):
+            raise DeaiInputError(f"ZIP local and central names differ or are invalid: {info.filename!r}")
+        return raw
     finally:
         fp.seek(pos)
 
@@ -76,8 +82,10 @@ def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None
         raise DeaiInputError(f"DOCX archive contains invalid OPC ZIP member name: {name!r}")
     if any(ord(ch) > 0x7F or ord(ch) < 0x20 for ch in name):
         raise DeaiInputError(f"DOCX archive contains non-ASCII or control char in OPC ZIP member name: {name!r}")
+    if _opc_ascii_lower(name) != "[content_types].xml" and not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]+", name):
+        raise DeaiInputError(f"DOCX archive contains invalid URI characters in OPC member name: {name!r}")
     for seg in name.split("/"):
-        if not seg or seg in (".", ".."):
+        if not seg or seg.endswith("."):
             raise DeaiInputError(f"DOCX archive contains invalid OPC path segment in member name: {name!r}")
     idx = 0
     while True:
@@ -89,8 +97,8 @@ def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None
         hex_pair = name[idx + 1 : idx + 3]
         if not all(ch in "0123456789abcdefABCDEF" for ch in hex_pair):
             raise DeaiInputError(f"DOCX archive contains invalid percent-escape in OPC member name: {name!r}")
-        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES:
-            raise DeaiInputError(f"DOCX archive contains percent-encoded unreserved char in OPC member name: {name!r}")
+        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES | {0x2F, 0x5C}:
+            raise DeaiInputError(f"DOCX archive contains forbidden percent-encoded character in OPC member name: {name!r}")
         idx += 3
 
 

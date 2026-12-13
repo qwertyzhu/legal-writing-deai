@@ -21,6 +21,28 @@ def load_verify_module():
 vmod = load_verify_module()
 
 
+def test_review_zip_names_and_bad_local_offset(tmp_path, monkeypatch, capsys):
+    xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>'
+    docx = tmp_path / "source.docx"
+    for member in ("word/a b.bin", "word/a%2Fb.bin", "word/a.", "word/a%20b.bin"):
+        with zipfile.ZipFile(docx, "w") as zf:
+            zf.writestr("word/document.xml", xml)
+            zf.writestr(member, b"")
+        assert vmod.main([str(docx), "--audit-only"]) == (0 if "%20" in member else 3)
+    capsys.readouterr()
+    original = zipfile.ZipFile.infolist
+
+    def bad_offset(zf):
+        infos = original(zf)
+        infos[0].header_offset = -1
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", bad_offset)
+    assert vmod.main([str(docx), "--audit-only"]) == 3
+    stderr = capsys.readouterr().err
+    assert "local-header offset" in stderr and "Traceback" not in stderr
+
+
 def _cats(report: dict, severity: str | None = None) -> set[str]:
     return {
         i["category"]
