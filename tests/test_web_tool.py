@@ -934,3 +934,26 @@ def test_v035_web_audit_parity_volume_page_contract_clause_and_month_day():
     assert out["tClause"]["status"] == "FAIL" and any("法条" in c for c in out["tClause"]["cats"])
     assert out["tMd1"]["status"] == "FAIL" and any("日期" in c for c in out["tMd1"]["cats"])
     assert out["tMd2"]["status"] == "FAIL" and any("日期" in c for c in out["tMd2"]["cats"])
+
+
+def test_v036_web_audit_parity_volume_page_variants():
+    base = "参见卷宗第12页至第28页、证据卷第5页及卷宗第十二页。"
+    out = _run_web_js(
+        r"""
+        const base = P.base;
+        const checks = [
+          ['rangeDi', base.replace('卷宗第12页至第28页', '卷宗第12页至第38页')],
+          ['evVol', base.replace('证据卷第5页', '证据卷第6页')],
+          ['cnPage', base.replace('卷宗第十二页', '卷宗第十三页')],
+        ];
+        const res = {};
+        for (const [k, rev] of checks) {
+          const r = E.runCompareAudit(base, rev);
+          res[k] = { status: r.status, cats: r.issues.filter(i => i.sev === 'FAIL').map(i => i.cat) };
+        }
+        return res;
+        """,
+        {"base": base},
+    )
+    for key in ("rangeDi", "evVol", "cnPage"):
+        assert out[key]["status"] == "FAIL" and any("证据" in c for c in out[key]["cats"]), f"{key}: {out[key]}"

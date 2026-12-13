@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.6 - 2026-12-13
+
+紧急热修第三方交叉审计（Claude Opus 5.5）发现的 P0 崩溃 Bug 及页码/对齐边界缺陷：
+
+- **热修 `--edits-json` 删段 `NameError` 崩溃（P0，`docx_track_changes.py`）**：
+  - 移除 `generate_redline_from_edits` 删除分支误入的 `deleted_style_templates[eidx]` 残留引用，并新增 `--edits-json` 删段回归测试；
+  - 文本对齐跳过受保护不可删段时不再占用删插替换配对名额；
+  - 收紧标题前缀正则，避免 `2025.5.12` 等日期开头段落被误判为编号标题。
+- **补全卷宗页码范围与中文页码核验（P1，`verify_deai.py` & `web/template.html`）**：
+  - 支持 `卷宗第12页至第28页`（重复「第」字区间）、`证据卷第5页`（无卷序号）及 `卷宗第十二页`（中文页码），Python 与浏览器端保持行为一致且零后行断言。
+
 ## 0.3.5 - 2026-12-13
 
 修补独立交叉审计实测暴露的 4 项确定性核验盲区与 Word 修订批注锚点缺陷（Python 与单文件 HTML 工具双端同步）：

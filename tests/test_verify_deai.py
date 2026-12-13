@@ -423,3 +423,15 @@ def test_v035_volume_page_contract_clause_and_yearless_month_day_detection():
         rep = vmod.verify_texts(base, tampered)
         assert rep["status"] == "FAIL", f"Expected FAIL for {expected_cat}, got {rep}"
         assert expected_cat in _cats(rep, "FAIL")
+
+
+def test_v036_volume_page_range_with_di_prefix_and_chinese_pages():
+    base = "参见卷宗第12页至第28页、证据卷第5页及卷宗第十二页。"
+    for a, b in (
+        ("卷宗第12页至第28页", "卷宗第12页至第38页"),
+        ("证据卷第5页", "证据卷第6页"),
+        ("卷宗第十二页", "卷宗第十三页"),
+    ):
+        rep = vmod.verify_texts(base, base.replace(a, b))
+        assert rep["status"] == "FAIL", f"Expected FAIL when tampering {a} -> {b}, got {rep}"
+        assert "evidence_ids" in _cats(rep, "FAIL")

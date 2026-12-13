@@ -89,7 +89,7 @@ Skill 完整自包含在 [`skills/legal-writing-deai/`](skills/legal-writing-dea
   ```bash
   python scripts/pack_skill.py --output-dir dist
   skillhub publish --dry-run dist/legal-writing-deai-skillhub.zip
-  skillhub publish dist/legal-writing-deai-skillhub.zip --changelog "v0.3.5: 补齐卷宗页码/合同小数条号/无年份月日核验盲区，修复同号标题样式丢失与删插替换批注锚点"
+  skillhub publish dist/legal-writing-deai-skillhub.zip --changelog "v0.3.6: 热修 edits-json 删段 NameError 崩溃，补全卷宗第N页至第M页/证据卷/中文页码核验与日期标题误判防护"
   ```
 - **Claude Code / Antigravity / OpenCode / DeepSeek Harness**：将 `skills/legal-writing-deai/` 复制到对应平台的全局 `skills/` 目录（或项目 `.claude/skills/`），或通过 `magpie library` 统一分发。
 - **Codex**：直接指向本仓库的 `skills/legal-writing-deai` 目录安装，或下载 Release 中的 `legal-writing-deai.skill` 归档（配合 `SHA256SUMS.txt` 校验）。

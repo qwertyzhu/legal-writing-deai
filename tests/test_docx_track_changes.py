@@ -1017,3 +1017,26 @@ def test_v035_heading_prefix_in_place_pairing_and_replaced_comment_rebinding(tmp
         # Comment must be anchored on the LIVE inserted paragraph, NOT on a purely deleted paragraph
         assert tc.extract_paragraph_text(comment_p, mode="accept_all") == "完全不相关的全新总结行"
         assert comment_p.find(f".//{W}rPr/{W}b") is not None
+
+
+def test_v036_edits_json_delete_paragraph_and_date_prefix_guard(tmp_path: Path):
+    # Regression for P0 NameError when deleting a paragraph via --edits-json
+    src = _make_sample_docx(tmp_path / "del3.docx", ["第一段保留。", "第二段将被删除。", "第三段保留。"])
+    out_red = tmp_path / "del_red.docx"
+    out_cln = tmp_path / "del_cln.docx"
+    rep = tc.generate_redline_from_edits(
+        src,
+        [{"paragraph_index": 1, "revised_text": None}],
+        out_red,
+        clean_output_docx=out_cln,
+    )
+    assert rep["deleted_paragraphs"] == 1
+    assert rep["verification"]["status"] == "ok"
+    assert rep["verification"]["reject_matches_original"] is True
+    assert rep["verification"]["accept_matches_expected"] is True
+    assert rep["verification"]["clean_matches_accept"] is True
+
+    # Date-prefixed lines like "2025.5.12 签订合同" must NOT be mistaken for section heading prefixes
+    assert tc._heading_prefix("2025.5.12 签订合同") is None
+    assert tc._heading_prefix("四、代理结论") == "四、"
+    assert tc._heading_prefix("1.2 违约金约定") is None or tc._heading_prefix("1.2. 违约金约定") == "1.2."

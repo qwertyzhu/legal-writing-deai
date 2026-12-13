@@ -1235,7 +1235,7 @@ def _unique_exact_anchors(orig_texts: list[str], rev_texts: list[str]) -> list[t
 
 _RE_HEADING_PREFIX = re.compile(
     r"^\s*(?:[一二三四五六七八九十百]+[、.．]|[（(][一二三四五六七八九十0-9]+[）)]|"
-    r"[0-9]+(?:\.[0-9]+)*[、.．]|第[一二三四五六七八九十百0-9]+[条部分章节])"
+    r"[0-9]{1,2}(?:\.[0-9]{1,2})*[、.．](?![0-9])|第[一二三四五六七八九十百0-9]+[条部分章节])"
 )
 
 
@@ -1711,7 +1711,6 @@ def generate_redline_from_edits(
                 skipped.append({"paragraph_index": idx, "location": loc, "reasons": reasons})
             continue
         if new_text is None:
-            deleted_style_templates[eidx] = deepcopy(p)
             _mark_paragraph_deleted(p, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=False)
             if clean_paras is not None:
                 _mark_paragraph_deleted(
@@ -1919,7 +1918,9 @@ def generate_redline_from_text(
         ins_in_run: list[int] = []
         while idx_op < len(ops) and ops[idx_op][0] in ("delete", "insert"):
             if ops[idx_op][0] == "delete" and ops[idx_op][1] is not None:
-                dels_in_run.append(nonempty_indices[ops[idx_op][1]])
+                d_eidx = nonempty_indices[ops[idx_op][1]]
+                if not paragraph_unsafe_reasons(redline_editable[d_eidx][0]):
+                    dels_in_run.append(d_eidx)
             elif ops[idx_op][0] == "insert":
                 ins_in_run.append(idx_op)
             idx_op += 1
