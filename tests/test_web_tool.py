@@ -950,6 +950,40 @@ def test_review_redaction_uses_one_restore_grammar_and_strict_byok():
     assert out["reply"] and out["final"] == out["reply"]
 
 
+def test_byok_review_table_quotes_do_not_count_as_body_placeholders():
+    out = _run_web_js(
+        r"""
+        const el = id => document.getElementById(id);
+        el('origInput').value = P;
+        el('chkAutoRedact').checked = true;
+        localStorage.setItem('deai_byok_cfg', JSON.stringify({baseUrl:'https://example.invalid', model:'test'}));
+        const results = [];
+        for (const mode of ['quote', 'duplicate', 'foreign']) {
+          let reply, expected;
+          window.fetch = async (_url, opts) => {
+            const p = JSON.parse(opts.body).messages[1].content.match(/\[联系电话-S[A-Z0-9]+-1\]/)[0];
+            const draft = '第一部分：修改后的完整文书\n联系电话：'+p+(mode === 'duplicate' ? ' '+p : '');
+            const review = '\n第二部分：可能影响法律含义的修改\n| 原文 | 改后 |\n| '+p+' | '+p+' |';
+            reply = draft+review+(mode === 'foreign' ? ' [联系电话-SFOREIGN-1]' : '');
+            expected = mode === 'quote' ? reply.split(p).join(P) : reply;
+            let done = false;
+            return {ok:true,body:{getReader(){return {async read(){
+              if (done) return {done:true};
+              done = true;
+              return {done:false,value:new TextEncoder().encode('data: '+JSON.stringify({choices:[{delta:{content:reply}}]})+'\n')};
+            }};}}};
+          };
+          await el('btnRunAi').trigger('click');
+          results.push({mode, actual:el('revInput').value, expected});
+        }
+        return results;
+        """,
+        "138" + "00000001",
+    )
+    for case in out:
+        assert case["actual"] == case["expected"], case["mode"]
+
+
 def test_review_web_export_soft_sections_and_format_changes():
     import io
 

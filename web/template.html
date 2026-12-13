@@ -674,6 +674,10 @@ ins.d-ins {
   }
 
   // ---------------- Section Stripping ----------------
+  function findReviewSection(text) {
+    return text.match(/^[^\S\r\n\u2028\u2029]*(?:#{1,4}[^\S\r\n\u2028\u2029]*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改/m);
+  }
+
   function extractFirstSection(rawText) {
     const text = normalizeNewlines(rawText);
     const m1 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n/m);
@@ -928,6 +932,7 @@ ins.d-ins {
     const preExisting = new Set(Array.isArray(snapshotOrEntries) ? [] : (snapshotOrEntries?.preExisting || []));
     const known = new Map(entries.map((e) => [e.placeholder, e.real]));
     const requireVerify = Boolean(opts?.abortOnCrossSession);
+    const countBefore = opts?.countBefore ?? raw.length;
 
     // Pass 1: count occurrences & validate BEFORE mutating text
     const missing = [];
@@ -942,7 +947,7 @@ ins.d-ins {
       const placeholder = `[${inner}]`;
       const paired = (open === '[' && close === ']') || (open === '［' && close === '］');
       if (paired && known.has(placeholder)) {
-        hitCounts.set(placeholder, (hitCounts.get(placeholder) || 0) + 1);
+        if (match.index < countBefore) hitCounts.set(placeholder, (hitCounts.get(placeholder) || 0) + 1);
         replacements.push([match.index, scanRe.lastIndex, known.get(placeholder)]);
       } else {
         const canonical = `[${normalizeFwAlnum(inner)}]`;
@@ -2582,7 +2587,10 @@ ins.d-ins {
       }
       if (state.streamRaf) { cancelAnimationFrame(state.streamRaf); state.streamRaf = 0; }
       if (useRedact && runSnapshot.entries.length) {
-        const finalRes = restoreTextWithReport(acc, runSnapshot, { abortOnCrossSession: true });
+        const finalRes = restoreTextWithReport(acc, runSnapshot, {
+          abortOnCrossSession: true,
+          countBefore: findReviewSection(acc)?.index,
+        });
         $('revInput').value = finalRes.text;
         updateRevCount(false);
         if (finalRes.aborted) {
