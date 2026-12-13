@@ -1050,6 +1050,31 @@ def test_word_exports_exclude_review_after_a_wrapped_heading():
         assert len(list(root.iter(f"{W}br"))) == 1
 
 
+def test_word_exports_keep_a_clause_that_starts_like_the_review_heading():
+    import io
+
+    out = _run_web_js(
+        r"""
+        const clause = '可能影响法律含义的修改须经双方书面确认。';
+        const draft = '序言\n第二部分：\n'+clause+'\n继续履行。';
+        const result = [];
+        for (const review of ['', '\n**第二部分：可能影响法律含义的修改清单**\n审阅附注']) {
+          for (const mode of ['clean', 'redline']) {
+            const blob = E.buildLegalDocxBlob(draft, draft+review, mode);
+            result.push(Buffer.from(await blob.arrayBuffer()).toString('base64'));
+          }
+        }
+        return result;
+        """
+    )
+    for blob in out:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as zf:
+            root = etree.fromstring(zf.read("word/document.xml"))
+        assert [node.text for node in root.iter(f"{W}t") if node.text] == [
+            "序言", "第二部分：", "可能影响法律含义的修改须经双方书面确认。", "继续履行。",
+        ]
+
+
 def test_review_zip_local_header_integrity_and_opc_names():
     import io
 
