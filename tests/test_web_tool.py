@@ -904,3 +904,33 @@ def test_web_zip64_fail_closed_and_opc_member_validation():
     assert out["validPct"] == {"ok": True, "text": "ZIP64STRICT"}
     for key in ("badRecSize", "badDisk", "badCdSize", "badClassic", "leadSlash", "pctUnres"):
         assert out[key]["ok"] is False, f"Expected failure for {key}, got {out[key]}"
+
+
+def test_v035_web_audit_parity_volume_page_contract_clause_and_month_day():
+    base = (
+        "2025年3月18日签订合同，同年5月12日交付，5月20日验收合格后30日内付款。"
+        "依据合同第7.2条及《对账单》（证据1至证据4，卷宗第12–28页），乙公司应付款。"
+    )
+    out = _run_web_js(
+        r"""
+        const base = P.base;
+        const pre = E.runPreAudit(base);
+        const tVol = E.runCompareAudit(base, base.replace('卷宗第12–28页', '卷宗第13–29页'));
+        const tClause = E.runCompareAudit(base, base.replace('第7.2条', '第7.3条'));
+        const tMd1 = E.runCompareAudit(base, base.replace('同年5月12日', '同年6月12日'));
+        const tMd2 = E.runCompareAudit(base, base.replace('5月20日', '6月20日'));
+        return {
+          durs: pre.locked['期限'],
+          tVol: { status: tVol.status, cats: tVol.issues.filter(i => i.sev === 'FAIL').map(i => i.cat) },
+          tClause: { status: tClause.status, cats: tClause.issues.filter(i => i.sev === 'FAIL').map(i => i.cat) },
+          tMd1: { status: tMd1.status, cats: tMd1.issues.filter(i => i.sev === 'FAIL').map(i => i.cat) },
+          tMd2: { status: tMd2.status, cats: tMd2.issues.filter(i => i.sev === 'FAIL').map(i => i.cat) },
+        };
+        """,
+        {"base": base},
+    )
+    assert out["durs"] == ["30日"]
+    assert out["tVol"]["status"] == "FAIL" and any("证据" in c for c in out["tVol"]["cats"])
+    assert out["tClause"]["status"] == "FAIL" and any("法条" in c for c in out["tClause"]["cats"])
+    assert out["tMd1"]["status"] == "FAIL" and any("日期" in c for c in out["tMd1"]["cats"])
+    assert out["tMd2"]["status"] == "FAIL" and any("日期" in c for c in out["tMd2"]["cats"])

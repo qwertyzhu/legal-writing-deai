@@ -943,3 +943,77 @@ def test_s_f1_s_f2_s_f6_s_f7_corrupt_deflate_double_rollback_temp_cleanup_and_op
     bad_bs.write_bytes(bad_bs.read_bytes().replace(b"word/bsx.bin", b"word\\bsx.bin"))
     with pytest.raises(tc.TrackChangesError):
         tc.dump_paragraphs_json(bad_bs)
+
+
+def test_v035_heading_prefix_in_place_pairing_and_replaced_comment_rebinding(tmp_path: Path):
+    # 1. Heading with shared Chinese prefix ("四、") pairs in-place, preserving bold style & live comment anchor
+    src = tmp_path / "heading.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W_URI}"><w:body>'
+        '<w:p><w:r><w:t>一、基本事实</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>普通正文段落。</w:t></w:r></w:p>'
+        '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>四、捍卫契约精神，共筑法治化营商环境。</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>尾部段落。</w:t></w:r></w:p>'
+        "</w:body></w:document>"
+    )
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(src, "w") as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+    rev_md = tmp_path / "rev.md"
+    rev_md.write_text("一、基本事实\n\n普通正文段落。\n\n四、代理结论\n\n尾部段落。\n", encoding="utf-8")
+    out_red = tmp_path / "red.docx"
+    out_cln = tmp_path / "cln.docx"
+    rep = tc.generate_redline_from_text(
+        src,
+        rev_md,
+        out_red,
+        clean_output_docx=out_cln,
+        notes=[{"paragraph_index": 2, "change_type": "改写标题", "reason": "去口号化"}],
+    )
+    assert rep["verification"]["status"] == "ok"
+    assert rep["deleted_paragraphs"] == 0
+    assert rep["inserted_paragraphs"] == 0
+    with zipfile.ZipFile(out_cln, "r") as zf:
+        croot = etree.fromstring(zf.read("word/document.xml"))
+        ps = croot.findall(f".//{W}p")
+        assert tc.extract_paragraph_text(ps[2], mode="current") == "四、代理结论"
+        assert ps[2].find(f".//{W}rPr/{W}b") is not None
+
+    # 2. Completely unrelated paragraph replacement rebinds comment to LIVE inserted paragraph & preserves bold style
+    rev_md2 = tmp_path / "rev2.md"
+    rev_md2.write_text("一、基本事实\n\n普通正文段落。\n\n完全不相关的全新总结行\n\n尾部段落。\n", encoding="utf-8")
+    out_red2 = tmp_path / "red2.docx"
+    out_cln2 = tmp_path / "cln2.docx"
+    rep2 = tc.generate_redline_from_text(
+        src,
+        rev_md2,
+        out_red2,
+        clean_output_docx=out_cln2,
+        notes=[{"paragraph_index": 2, "change_type": "整段替换", "reason": "检查批注锚点"}],
+    )
+    assert rep2["verification"]["status"] == "ok"
+    with zipfile.ZipFile(out_red2, "r") as zf:
+        rroot = etree.fromstring(zf.read("word/document.xml"))
+        comment_starts = rroot.findall(f".//{W}commentRangeStart")
+        assert len(comment_starts) == 1
+        comment_p = comment_starts[0].getparent()
+        # Comment must be anchored on the LIVE inserted paragraph, NOT on a purely deleted paragraph
+        assert tc.extract_paragraph_text(comment_p, mode="accept_all") == "完全不相关的全新总结行"
+        assert comment_p.find(f".//{W}rPr/{W}b") is not None

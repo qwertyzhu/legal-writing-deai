@@ -1233,6 +1233,20 @@ def _unique_exact_anchors(orig_texts: list[str], rev_texts: list[str]) -> list[t
     return lis
 
 
+_RE_HEADING_PREFIX = re.compile(
+    r"^\s*(?:[一二三四五六七八九十百]+[、.．]|[（(][一二三四五六七八九十0-9]+[）)]|"
+    r"[0-9]+(?:\.[0-9]+)*[、.．]|第[一二三四五六七八九十百0-9]+[条部分章节])"
+)
+
+
+def _heading_prefix(text: str) -> str | None:
+    s = text.strip()
+    if not s or len(s) > 64:
+        return None
+    m = _RE_HEADING_PREFIX.match(s)
+    return m.group(0).strip() if m else None
+
+
 def _align_window_dp(
     orig_texts: list[str],
     rev_texts: list[str],
@@ -1268,10 +1282,16 @@ def _align_window_dp(
         dp[0][j] = j * gap_penalty
         bt[0][j] = "ins"
 
+    orig_prefixes = [_heading_prefix(t) for t in orig_texts]
+    rev_prefixes = [_heading_prefix(t) for t in rev_texts]
+
     for i in range(1, n + 1):
         del_cost = gap_penalty if editable[i - 1] else non_editable_del_penalty
+        opref = orig_prefixes[i - 1]
         for j in range(1, m + 1):
             sim = _paragraph_similarity(orig_texts[i - 1], rev_texts[j - 1])
+            if opref and opref == rev_prefixes[j - 1]:
+                sim = min(1.0, sim + 0.30)
             pair_score = dp[i - 1][j - 1] + (sim if sim >= 0.18 else sim - 0.50)
             del_score = dp[i - 1][j] + del_cost
             ins_score = dp[i][j - 1] + gap_penalty
@@ -1691,6 +1711,7 @@ def generate_redline_from_edits(
                 skipped.append({"paragraph_index": idx, "location": loc, "reasons": reasons})
             continue
         if new_text is None:
+            deleted_style_templates[eidx] = deepcopy(p)
             _mark_paragraph_deleted(p, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=False)
             if clean_paras is not None:
                 _mark_paragraph_deleted(
@@ -1879,12 +1900,33 @@ def generate_redline_from_text(
     skipped: list[dict] = []
 
     last_anchor_idx = nonempty_indices[0]
-    pending_inserts_after: dict[int, list[str]] = {}
-    pending_inserts_before_first: list[str] = []
+    pending_inserts_after: dict[int, list[tuple[str, int | None]]] = {}
+    pending_inserts_before_first: list[tuple[str, int | None]] = []
     expected_by_edit_idx: dict[int, str | None] = {}
     deleted_clean_indices: list[int] = []
+    deleted_style_templates: dict[int, etree._Element] = {}
 
-    for kind, oi, rj in ops:
+    # Pair adjacent delete/insert runs 1-to-1 so replaced paragraphs keep their original
+    # heading/body formatting and any attached comment stays on the live replacement paragraph.
+    insert_replaced_eidx: dict[int, int] = {}
+    idx_op = 0
+    while idx_op < len(ops):
+        if ops[idx_op][0] not in ("delete", "insert"):
+            idx_op += 1
+            continue
+        run_start = idx_op
+        dels_in_run: list[int] = []
+        ins_in_run: list[int] = []
+        while idx_op < len(ops) and ops[idx_op][0] in ("delete", "insert"):
+            if ops[idx_op][0] == "delete" and ops[idx_op][1] is not None:
+                dels_in_run.append(nonempty_indices[ops[idx_op][1]])
+            elif ops[idx_op][0] == "insert":
+                ins_in_run.append(idx_op)
+            idx_op += 1
+        for d_eidx, ins_op_pos in zip(dels_in_run, ins_in_run):
+            insert_replaced_eidx[ins_op_pos] = d_eidx
+
+    for op_pos, (kind, oi, rj) in enumerate(ops):
         if kind == "pair":
             assert oi is not None and rj is not None
             eidx = nonempty_indices[oi]
@@ -1926,41 +1968,59 @@ def generate_redline_from_text(
             if reasons:
                 skipped.append({"paragraph_index": eidx, "location": loc, "reasons": reasons})
                 continue
+            deleted_style_templates[eidx] = deepcopy(p)
             _mark_paragraph_deleted(p, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=False)
             deleted_clean_indices.append(eidx)
             expected_by_edit_idx[eidx] = None
             deleted += 1
         elif kind == "insert":
             assert rj is not None
+            rep_eidx = insert_replaced_eidx.get(op_pos)
             if oi is None and last_anchor_idx == nonempty_indices[0] and not expected_by_edit_idx and not skipped:
-                pending_inserts_before_first.append(rev_paras[rj])
+                pending_inserts_before_first.append((rev_paras[rj], rep_eidx))
             else:
-                pending_inserts_after.setdefault(last_anchor_idx, []).append(rev_paras[rj])
+                pending_inserts_after.setdefault(last_anchor_idx, []).append((rev_paras[rj], rep_eidx))
             inserted += 1
 
-    def insert_paragraphs(root_editable: list[tuple[etree._Element, str]], clean_mode: bool) -> None:
+    def insert_paragraphs(
+        root_editable: list[tuple[etree._Element, str]], clean_mode: bool
+    ) -> dict[int, etree._Element]:
+        repl_map: dict[int, etree._Element] = {}
         if pending_inserts_before_first:
             first_p = root_editable[nonempty_indices[0]][0]
             parent = first_p.getparent()
             assert parent is not None
             pos = list(parent).index(first_p)
-            for offset, text in enumerate(pending_inserts_before_first):
+            for offset, (text, rep_eidx) in enumerate(pending_inserts_before_first):
+                if rep_eidx is not None:
+                    style_p = deleted_style_templates.get(rep_eidx, root_editable[rep_eidx][0])
+                else:
+                    style_p = first_p
                 np = _make_inserted_paragraph(
-                    first_p, text, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=clean_mode
+                    style_p, text, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=clean_mode
                 )
                 parent.insert(pos + offset, np)
-        for anchor_idx, texts in pending_inserts_after.items():
+                if rep_eidx is not None:
+                    repl_map[rep_eidx] = np
+        for anchor_idx, items in pending_inserts_after.items():
             anchor_p = root_editable[anchor_idx][0]
             parent = anchor_p.getparent()
             assert parent is not None
             pos = list(parent).index(anchor_p) + 1
-            for offset, text in enumerate(texts):
+            for offset, (text, rep_eidx) in enumerate(items):
+                if rep_eidx is not None:
+                    style_p = deleted_style_templates.get(rep_eidx, root_editable[rep_eidx][0])
+                else:
+                    style_p = anchor_p
                 np = _make_inserted_paragraph(
-                    anchor_p, text, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=clean_mode
+                    style_p, text, author=author, iso_date=stamp, id_counter=id_counter, clean_mode=clean_mode
                 )
                 parent.insert(pos + offset, np)
+                if rep_eidx is not None:
+                    repl_map[rep_eidx] = np
+        return repl_map
 
-    insert_paragraphs(redline_editable, clean_mode=False)
+    replacement_para_by_deleted_idx = insert_paragraphs(redline_editable, clean_mode=False)
     if clean_editable is not None:
         insert_paragraphs(clean_editable, clean_mode=True)
         for eidx in deleted_clean_indices:
@@ -1973,7 +2033,7 @@ def generate_redline_from_text(
         idx = nitem["paragraph_index"]
         if not isinstance(idx, int) or idx < 0 or idx >= len(redline_editable):
             raise TrackChangesError(f"Invalid note paragraph_index: {idx} (total editable: {len(redline_editable)})")
-        p, _ = redline_editable[idx]
+        p = replacement_para_by_deleted_idx.get(idx, redline_editable[idx][0])
         cid = _attach_comment_to_paragraph(
             p,
             comments_root,
@@ -2006,8 +2066,8 @@ def generate_redline_from_text(
         expected_accepted = _compute_expected_accepted_for_alignment(
             original_docx,
             expected_by_edit_idx,
-            pending_inserts_before_first,
-            pending_inserts_after,
+            [t for t, _ in pending_inserts_before_first],
+            {k: [t for t, _ in v] for k, v in pending_inserts_after.items()},
             nonempty_indices[0],
         )
         verification = verify_redline_docx(
