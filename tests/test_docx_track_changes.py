@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import zipfile
@@ -106,6 +107,37 @@ def test_overbudget_exact_alignment_preserves_an_unchanged_hyperlink(tmp_path):
         root = etree.fromstring(zf.read("word/document.xml"))
     assert [tc.extract_paragraph_text(p) for p in root.findall(f"{W}body/{W}p")] == revised
     assert root.findtext(f".//{W}hyperlink/{W}r/{W}t") == protected
+
+
+def test_overbudget_alignment_can_export_partial_when_a_hyperlink_was_edited(tmp_path):
+    pad = ["双方须按约履行。"] * 250
+    original = ["原导语", *pad, "请参阅本合同附件一", *pad, "原结语"]
+    revised = ["新导语", *pad, "请参阅本合同附件二", *pad, "新结语"]
+    doc = Document()
+    for clause in original:
+        para = doc.add_paragraph(clause)
+        if clause == original[251]:
+            link = OxmlElement("w:hyperlink")
+            link.append(para.runs[0]._r)
+            para._p.append(link)
+    src, text, red, clean, summary = (
+        tmp_path / name for name in ("orig.docx", "rev.txt", "red.docx", "clean.docx", "summary.json")
+    )
+    doc.save(src)
+    text.write_text("\n".join(revised), encoding="utf-8")
+
+    assert tc.main([
+        str(src), str(text), "-o", str(red), "--clean-output", str(clean),
+        "--verify-json", str(summary), "--allow-partial",
+    ]) == 0
+    report = json.loads(summary.read_text(encoding="utf-8"))
+    assert report["verification"]["status"] == "partial"
+    assert report["skipped_paragraphs"] == [{"paragraph_index": 251, "location": "body", "reasons": ["hyperlink"]}]
+    with zipfile.ZipFile(clean) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    expected = [*revised[:251], original[251], *revised[252:]]
+    assert [tc.extract_paragraph_text(p) for p in root.findall(f"{W}body/{W}p")] == expected
+    assert root.findtext(f".//{W}hyperlink/{W}r/{W}t") == original[251]
 
 
 def test_bad_local_zip_offset_is_a_controlled_input_error(tmp_path, monkeypatch, capsys):
