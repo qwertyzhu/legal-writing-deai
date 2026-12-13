@@ -1021,9 +1021,16 @@ ins.d-ins {
     return saw ? total + cur : null;
   }
   function normStatute(s) {
-    return s.replace(/第([零一二三四五六七八九十百千两0-9]+)([条款项])/g, (m, n, suf) => {
+    let out = s.replace(/第([0-9]+(?:\.[0-9]+)+|[零一二三四五六七八九十百千两0-9]+)([条款项])/g, (m, n, suf) => {
+      if (n.includes('.')) {
+        return `第${n.split('.').map((p) => String(parseInt(p, 10))).join('.')}${suf}`;
+      }
       const v = cnOrNum(n); return v !== null ? `第${v}${suf}` : m;
     });
+    out = out.replace(/之([一二三四五六七八九十0-9]+)/g, (m, n) => {
+      const v = cnOrNum(n); return v !== null ? `之${v}` : m;
+    });
+    return out;
   }
   function normMoney(s) {
     let c = s.replace(RE_SHARED_WS, '').replace(/,/g, '').replace(/^(?:人民币|￥|¥)/, '');
@@ -1040,6 +1047,8 @@ ins.d-ins {
     if (m) return m[3] ? `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}` : `${m[1]}-${m[2].padStart(2,'0')}`;
     m = s.match(/^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})$/);
     if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+    m = s.match(/^([0-9]{1,2})月([0-9]{1,2})日$/);
+    if (m) return `--${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}`;
     return s;
   }
   function normTitle(t) { return t.startsWith('中华人民共和国') && t.length > 7 ? t.slice(7) : t; }
@@ -1059,12 +1068,20 @@ ins.d-ins {
     }
     return out;
   }
-  function maskDates(s) {
+  function maskFullDates(s) {
     let out = s
       .replace(/[0-9]{4}年[0-9]{1,2}月(?:[0-9]{1,2}日)?/g, ' ')
       .replace(/[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?/g, ' ');
     out = out.replace(/[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}(?![A-Za-z0-9])/g, (m, offset, str) => {
       if (offset > 0 && /[A-Za-z0-9]/.test(str[offset - 1])) return m;
+      return ' ';
+    });
+    return out;
+  }
+  function maskDates(s) {
+    let out = maskFullDates(s);
+    out = out.replace(/(?:1[0-2]|0?[1-9])月(?:3[01]|[12][0-9]|0?[1-9])日/g, (m, offset, str) => {
+      if (offset > 0 && /[0-9]/.test(str[offset - 1])) return m;
       return ' ';
     });
     return out;
@@ -1075,12 +1092,13 @@ ins.d-ins {
   const RE_PH_GENERIC_INNER = /^([A-Za-z0-9_\u4e00-\u9fff]+?)(?:[A-Z]|[甲乙丙丁戊己庚辛壬癸]|[0-9]+)$/;
   const RE_CASE = /[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,8}[0-9]{0,4}[\u4e00-\u9fff]{1,8}[0-9]+号/g;
   const RE_JDOC = /[\u4e00-\u9fff]{1,8}[〔\[（(][0-9]{4}[〕\]）)][0-9]+号/g;
-  const RE_STAT = /第[零一二三四五六七八九十百千两0-9]+条(?:第[一二三四五六七八九十0-9]+款)?(?:第[一二三四五六七八九十0-9]+项)?/g;
+  const RE_STAT = /第(?:[0-9]+(?:\.[0-9]+)*|[零一二三四五六七八九十百千两]+)条(?:之[一二三四五六七八九十0-9]+)?(?:第[一二三四五六七八九十0-9]+款)?(?:第[一二三四五六七八九十0-9]+项)?/g;
   const RE_BOOK_RAW = /《([^》\n]+)》/g;
-  const RE_EV_CORE = /(?:原告|被告|第三人|申请人|被申请人|控告人|辩护人|反诉原告|反诉被告)?证据[一二三四五六七八九十0-9]+(?:[-—.、][0-9]+)?|(?:侦查|诉讼|补充侦查|证据)?卷[一二三四五六七八九十0-9]+第[0-9]+(?:[-—至][0-9]+)?页|[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第[0-9]+号/g;
+  const RE_EV_CORE = /(?:原告|被告|第三人|申请人|被申请人|控告人|辩护人|反诉原告|反诉被告)?证据[一二三四五六七八九十0-9]+(?:[-—.、][0-9]+)?|(?:(?:侦查|诉讼|补充侦查|证据)?卷(?:宗|[一二三四五六七八九十0-9]+)|案卷|证据册)第[0-9]+(?:[-–—~～至][0-9]+)?页|[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第[0-9]+号/g;
   const RE_HASH = /[a-fA-F0-9]{32,64}(?![A-Za-z0-9])/g;
   const RE_DATE_CN_ALL = /[0-9]{4}年[0-9]{1,2}月(?:[0-9]{1,2}日)?|[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?/g;
   const RE_DATE_ISO = /[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}(?![A-Za-z0-9])/g;
+  const RE_DATE_MD = /(?:1[0-2]|0?[1-9])月(?:3[01]|[12][0-9]|0?[1-9])日/g;
   const RE_MONEY = /(?:(?:人民币|美元|港币|欧元|￥|¥)[ \t\u00A0\u3000]*)?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)[ \t\u00A0\u3000]*(?:万元|亿元|元|万(?![分之]))/g;
   const RE_UPPER = /(?:人民币)?[壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+(?:[元圆](?:零?[壹贰叁肆伍陆柒捌玖]角|零角)?(?:零?[壹贰叁肆伍陆柒捌玖]分)?|角(?:零?[壹贰叁肆伍陆柒捌玖]分)?|分)[整正]?/g;
   const RE_RATIO = /[0-9]+(?:\.[0-9]+)?%|(?:万分之|千分之|百分之)[零一二三四五六七八九十百千万点0-9.]+|LPR[ \t\u00A0\u3000]*(?:的)?[ \t\u00A0\u3000]*[0-9]+(?:\.[0-9]+)?倍/g;
@@ -1138,10 +1156,12 @@ ins.d-ins {
   }
 
   function extractDatesAll(normText) {
-    return [
+    const full = [
       ...matchAll(normText, RE_DATE_CN_ALL).map((m) => m[0]),
       ...matchAll(normText, RE_DATE_ISO, /[A-Za-z0-9]/).map((m) => m[0]),
     ];
+    const md = matchAll(maskFullDates(normText), RE_DATE_MD, /[0-9]/).map((m) => m[0]);
+    return [...full, ...md];
   }
 
   function extractEvIds(normText) {

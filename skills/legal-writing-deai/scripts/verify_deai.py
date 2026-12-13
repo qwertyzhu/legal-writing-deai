@@ -153,7 +153,8 @@ RE_JUDICIAL_DOC_NO = re.compile(
     r"[\u4e00-\u9fff]{1,8}[〔\[（(][0-9]{4}[〕\]）)][0-9]+号"
 )
 RE_STATUTE_ARTICLE = re.compile(
-    r"第[零一二三四五六七八九十百千两0-9]+条"
+    r"第(?:[0-9]+(?:\.[0-9]+)*|[零一二三四五六七八九十百千两]+)条"
+    r"(?:之[一二三四五六七八九十0-9]+)?"
     r"(?:第[一二三四五六七八九十0-9]+款)?"
     r"(?:第[一二三四五六七八九十0-9]+项)?"
 )
@@ -164,7 +165,8 @@ RE_EVIDENCE_ID = re.compile(
     r"[一二三四五六七八九十0-9]+(?:[-—.、][0-9]+)?"
 )
 RE_VOLUME_PAGE = re.compile(
-    r"(?:侦查|诉讼|补充侦查|证据)?卷[一二三四五六七八九十0-9]+第[0-9]+(?:[-—至][0-9]+)?页"
+    r"(?:(?:侦查|诉讼|补充侦查|证据)?卷(?:宗|[一二三四五六七八九十0-9]+)|案卷|证据册)"
+    r"第[0-9]+(?:[-–—~～至][0-9]+)?页"
 )
 RE_NOTARY_NO = re.compile(
     r"[（(][0-9]{4}[）)][\u4e00-\u9fff]{1,12}证[民经刑内外]?字第[0-9]+号"
@@ -176,6 +178,7 @@ RE_DATE_CN_WORDS = re.compile(
     r"[二〇零一三四五六七八九]{4}年[一二三四五六七八九十]{1,2}月(?:[一二三四五六七八九十]{1,3}日)?"
 )
 RE_DATE_ISO = re.compile(r"(?<![A-Za-z0-9])[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}(?![A-Za-z0-9])")
+RE_DATE_MD = re.compile(r"(?<![0-9])(?:1[0-2]|0?[1-9])月(?:3[01]|[12][0-9]|0?[1-9])日")
 
 RE_MONEY_NUM = re.compile(
     r"(?:(?:人民币|美元|港币|欧元|￥|¥)[ \t\u00A0\u3000]*)?"
@@ -515,11 +518,20 @@ def cn_or_arabic_to_int(token: str) -> int | None:
 
 def normalize_statute_citation(raw: str) -> str:
     def repl(match: re.Match[str]) -> str:
-        num = cn_or_arabic_to_int(match.group(1))
+        tok = match.group(1)
         suffix = match.group(2)
+        if "." in tok:
+            parts = [str(int(p)) for p in tok.split(".")]
+            return f"第{'.'.join(parts)}{suffix}"
+        num = cn_or_arabic_to_int(tok)
         return f"第{num}{suffix}" if num is not None else match.group(0)
 
-    return re.sub(r"第([零一二三四五六七八九十百千两0-9]+)([条款项])", repl, raw)
+    def repl_zhi(match: re.Match[str]) -> str:
+        num = cn_or_arabic_to_int(match.group(1))
+        return f"之{num}" if num is not None else match.group(0)
+
+    out = re.sub(r"第([0-9]+(?:\.[0-9]+)+|[零一二三四五六七八九十百千两0-9]+)([条款项])", repl, raw)
+    return re.sub(r"之([一二三四五六七八九十0-9]+)", repl_zhi, out)
 
 
 def normalize_money(raw: str) -> str:
@@ -548,6 +560,10 @@ def normalize_date(raw: str) -> str:
     if m_iso:
         y, mo, d = m_iso.groups()
         return f"{int(y):04d}-{int(mo):02d}-{int(d):02d}"
+    m_md = re.match(r"^([0-9]{1,2})月([0-9]{1,2})日$", raw)
+    if m_md:
+        mo, d = m_md.groups()
+        return f"--{int(mo):02d}-{int(d):02d}"
     return raw
 
 
@@ -557,11 +573,23 @@ def normalize_book_title(title: str) -> str:
     return title
 
 
-def _mask_dates(text: str) -> str:
+def _mask_full_dates(text: str) -> str:
     masked = RE_DATE_CN.sub(" ", text)
     masked = RE_DATE_CN_WORDS.sub(" ", masked)
     masked = RE_DATE_ISO.sub(" ", masked)
     return masked
+
+
+def _mask_dates(text: str) -> str:
+    masked = _mask_full_dates(text)
+    masked = RE_DATE_MD.sub(" ", masked)
+    return masked
+
+
+def extract_dates(norm_text: str) -> list[str]:
+    full = RE_DATE_CN.findall(norm_text) + RE_DATE_CN_WORDS.findall(norm_text) + RE_DATE_ISO.findall(norm_text)
+    md = RE_DATE_MD.findall(_mask_full_dates(norm_text))
+    return full + md
 
 
 def _strip_direct_quotes(text: str) -> str:
@@ -696,7 +724,7 @@ def audit_draft(
         | set(RE_NOTARY_NO.findall(norm))
         | set(RE_HASH.findall(norm))
     )
-    dates = sorted(set(RE_DATE_CN.findall(norm) + RE_DATE_CN_WORDS.findall(norm) + RE_DATE_ISO.findall(norm)))
+    dates = sorted(set(extract_dates(norm)))
     money = sorted(set(RE_MONEY_NUM.findall(norm)))
     upper_money = sorted(
         {x for x in RE_MONEY_UPPER.findall(raw) if any(d in x for d in "壹贰叁肆伍陆柒捌玖")}
@@ -911,14 +939,8 @@ def verify_texts(
         )
 
     # 6. Key numbers: dates, money, uppercase RMB, ratios (FAIL); durations (WARN)
-    orig_dates = {
-        normalize_date(x): x
-        for x in RE_DATE_CN.findall(orig_norm) + RE_DATE_CN_WORDS.findall(orig_norm) + RE_DATE_ISO.findall(orig_norm)
-    }
-    rev_dates = {
-        normalize_date(x): x
-        for x in RE_DATE_CN.findall(rev_norm) + RE_DATE_CN_WORDS.findall(rev_norm) + RE_DATE_ISO.findall(rev_norm)
-    }
+    orig_dates = {normalize_date(x): x for x in extract_dates(orig_norm)}
+    rev_dates = {normalize_date(x): x for x in extract_dates(rev_norm)}
     if set(orig_dates) - set(rev_dates):
         issues.append(
             Issue("FAIL", "dates", "改稿丢失或改动了原文日期。", [orig_dates[k] for k in sorted(set(orig_dates) - set(rev_dates))])

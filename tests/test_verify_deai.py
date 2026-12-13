@@ -419,3 +419,29 @@ def test_corrupt_deflate_case_variant_and_opc_name_validation(tmp_path: Path):
         zf.writestr("word/bslash.xml", b"x")
     p_bs.write_bytes(p_bs.read_bytes().replace(b"word/bslash.xml", b"word\\bslash.xml"))
     assert vmod.main(["--audit-only", str(p_bs)]) == 3
+
+
+def test_v035_volume_page_contract_clause_and_yearless_month_day_detection():
+    base = (
+        "2025年3月18日签订合同，同年5月12日交付，5月20日验收合格后30日内付款。"
+        "依据合同第7.2条及《对账单》（证据1至证据4，卷宗第12–28页），乙公司应付款。"
+    )
+    pre = vmod.audit_draft(base)
+    assert "卷宗第12–28页" in pre["locked_elements"]["evidence_ids"]
+    assert "第7.2条" in pre["locked_elements"]["statute_articles"]
+    assert "5月12日" in pre["locked_elements"]["dates"]
+    assert "5月20日" in pre["locked_elements"]["dates"]
+    # 12日 / 20日 inside month-day dates must NOT leak into durations; 30日 stays
+    assert pre["locked_elements"]["durations"] == ["30日"]
+
+    # All 4 real tamper cases must trigger FAIL
+    cases = [
+        (base.replace("卷宗第12–28页", "卷宗第13–29页"), "evidence_ids"),
+        (base.replace("第7.2条", "第7.3条"), "statute_citations"),
+        (base.replace("同年5月12日", "同年6月12日"), "dates"),
+        (base.replace("5月20日", "6月20日"), "dates"),
+    ]
+    for tampered, expected_cat in cases:
+        rep = vmod.verify_texts(base, tampered)
+        assert rep["status"] == "FAIL", f"Expected FAIL for {expected_cat}, got {rep}"
+        assert expected_cat in _cats(rep, "FAIL")
