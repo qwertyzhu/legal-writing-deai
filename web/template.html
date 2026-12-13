@@ -504,7 +504,6 @@ ins.d-ins {
     intensity: 'standard',
     viewMode: 'edit',
     redactSnapshot: emptyRedactSnapshot(), // committed snapshot for manual restore
-    redactSessionSeq: 0,
     abortCtrl: null,
     loadedDocxName: '',
     previewRaf: 0,
@@ -697,8 +696,8 @@ ins.d-ins {
 
   // ---------------- Local Privacy Redactor (lookbehind-free, unpredictable session ID, span-merged) ----------------
   // Only exact syntactic placeholders with short 1–3 digit indices or single letters/stems are treated as pre-existing markers.
-  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-[A-Za-z0-9]{2,12}-)?(?:[0-9０-９]{1,3}|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
-  const REDACT_CAT_MARKER_RE = /[\[［]((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:(?:-[A-Za-z0-9]{2,12}-)[0-9０-９]{1,4}|[0-9０-９]{1,3}))[\]］]/g;
+  const STRICT_EXISTING_PH_RE = /[\[［]((?:公司主体|当事人|公司|原告|被告|第三人|案外人|委托人|被申请人|申请人|控告人|被害人|身份证号?|证件号|统一社会?信用代码|信用代码|银行账号?|账号|联系电话|电话|手机|电子邮箱|邮箱|关联案号|案号|详细地址|地址|涉密主体|行政机关|法院|作品名|平台|机构|姓名|金额)(?:-S[A-HJ-NP-Z2-9]{6}-[0-9０-９]{1,3}|[0-9０-９]{1,3}|[A-ZＡ-Ｚ]|[甲乙丙丁戊己庚辛壬癸]))[\]］]/g;
+  const REDACT_CAT_MARKER_RE = /([\[［])((?:公司主体|当事人|身份证号|统一信用代码|银行账号|联系电话|电子邮箱)(?:-[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{2,12}-[0-9０-９]+|[0-9０-９]{1,3}))([\]］])/g;
 
   function generateUnpredictableSessionId(avoidSet) {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -713,7 +712,7 @@ ins.d-ins {
       for (let i = 0; i < bytes.length; i++) sid += alphabet[bytes[i] % alphabet.length];
       if (!avoidSet || !avoidSet.has(sid)) return sid;
     }
-    return `S${(++state.redactSessionSeq).toString(36).toUpperCase()}${Math.floor(Math.random() * 9999)}`;
+    throw new Error('无法生成新的脱敏批次，请重试');
   }
 
   function createRedactionSession(existingTexts, customRaw, sessionId) {
@@ -797,16 +796,16 @@ ins.d-ins {
       },
       {
         cat: '联系电话',
-        re: /1[ \t-]{0,2}[3-9](?:[ \t-]{0,2}[0-9]){9}/g,
+        re: /1[\u200B-\u200D\uFEFF]*(?:[ \t-][\u200B-\u200D\uFEFF]*){0,2}[3-9](?:[\u200B-\u200D\uFEFF]*(?:[ \t-][\u200B-\u200D\uFEFF]*){0,2}[0-9]){9}/g,
         check: (norm, start, end, matchStr) => {
           if (start > 0 && /[0-9]/.test(norm[start - 1])) return false;
           if (end < norm.length && /[0-9]/.test(norm[end])) return false;
-          return matchStr.replace(/[^0-9]/g, '').length === 11 && matchStr.length <= 17;
+          return matchStr.replace(/[^0-9]/g, '').length === 11 && matchStr.replace(/[\u200B-\u200D\uFEFF]/g, '').length <= 17;
         },
       },
       {
         cat: '电子邮箱',
-        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff-]+\.)+(?:[A-Za-z\u0300-\u036F]{2,}|[\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]{2,})/g,
+        re: /[A-Za-z0-9._%+\-\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff]+@(?:[A-Za-z0-9\u00C0-\u024F\u0300-\u036F\u4e00-\u9fff-]+\.)+(?:[A-Za-z\u00C0-\u024F\u0300-\u036F]{2,}|[\u0300-\u036F\u4e00-\u9fff]{2,})/g,
         check: (norm, start, end) =>
           (start === 0 || !/[A-Za-z0-9._%+\-\u0300-\u036F]/.test(norm[start - 1])) &&
           (end === norm.length || !/[A-Za-z0-9\u0300-\u036F]/.test(norm[end])),
@@ -839,8 +838,11 @@ ins.d-ins {
       const candidates = [];
       for (const rule of structuredRules) {
         const re = new RegExp(rule.re.source, 'g');
+        const input = rule.cat === '联系电话'
+          ? norm.replace(/ /g, (ch, i) => /[\u200B-\u200D\uFEFF]/.test(raw[i]) ? raw[i] : ch)
+          : norm;
         let m;
-        while ((m = re.exec(norm)) !== null) {
+        while ((m = re.exec(input)) !== null) {
           const start = m.index;
           const end = start + m[0].length;
           if (!isFree(occ, start, end)) continue;
@@ -924,25 +926,35 @@ ins.d-ins {
       ? snapshotOrEntries
       : (snapshotOrEntries?.entries || []);
     const preExisting = new Set(Array.isArray(snapshotOrEntries) ? [] : (snapshotOrEntries?.preExisting || []));
-    const knownPhs = new Set(entries.map((e) => e.placeholder));
+    const known = new Map(entries.map((e) => [e.placeholder, e.real]));
     const requireVerify = Boolean(opts?.abortOnCrossSession);
 
     // Pass 1: count occurrences & validate BEFORE mutating text
     const missing = [];
     const countMismatches = [];
-    let matchedEntries = 0;
-    let bodyRequiredCount = 0;
     const hitCounts = new Map();
+    const unresolved = new Set();
+    const replacements = [];
+    const scanRe = new RegExp(REDACT_CAT_MARKER_RE.source, 'g');
+    let match;
+    while ((match = scanRe.exec(raw)) !== null) {
+      const [token, open, inner, close] = match;
+      const placeholder = `[${inner}]`;
+      const paired = (open === '[' && close === ']') || (open === '［' && close === '］');
+      if (paired && known.has(placeholder)) {
+        hitCounts.set(placeholder, (hitCounts.get(placeholder) || 0) + 1);
+        replacements.push([match.index, scanRe.lastIndex, known.get(placeholder)]);
+      } else {
+        const canonical = `[${normalizeFwAlnum(inner)}]`;
+        if (!preExisting.has(canonical) || known.has(canonical)) unresolved.add(token);
+      }
+    }
 
     for (const entry of entries) {
       const { placeholder } = entry;
       const bodyExpected = typeof entry.bodyCount === 'number' ? entry.bodyCount : 1;
       const noteExpected = typeof entry.noteCount === 'number' ? entry.noteCount : 0;
-      if (bodyExpected > 0) bodyRequiredCount += 1;
-      const fwPh = '［' + placeholder.slice(1, -1) + '］';
-      const hits = countSub(raw, placeholder) + countSub(raw, fwPh);
-      hitCounts.set(placeholder, hits);
-      if (hits > 0) matchedEntries += 1;
+      const hits = hitCounts.get(placeholder) || 0;
       if (bodyExpected > 0) {
         if (hits === 0) missing.push(placeholder);
         else if (hits !== bodyExpected) {
@@ -953,30 +965,10 @@ ins.d-ins {
       }
     }
 
-    // Detect foreign-session, corrupted full-width digit, or unknown category placeholders
-    const unresolved = [];
-    const seenUnres = new Set();
-    let hasForeignScoped = false;
-    const scanRe = new RegExp(REDACT_CAT_MARKER_RE.source, 'g');
-    let m;
-    while ((m = scanRe.exec(raw)) !== null) {
-      const rawToken = m[0];
-      const exactAsciiBracket = `[${m[1]}]`;
-      const normCanonical = `[${normalizeFwAlnum(m[1])}]`;
-      if (knownPhs.has(exactAsciiBracket)) continue;
-      if (preExisting.has(normCanonical)) continue;
-      if (/-[A-Za-z0-9]{2,12}-/.test(normCanonical)) hasForeignScoped = true;
-      if (!seenUnres.has(rawToken)) {
-        seenUnres.add(rawToken);
-        unresolved.push(rawToken);
-      }
-    }
-
     // Refuse substitution if ANY foreign-session/unresolved marker or disallowed multiplicity is detected under strict verification (fixes W-F3)
     if (
       requireVerify &&
-      (hasForeignScoped ||
-        unresolved.length > 0 ||
+      (unresolved.size > 0 ||
         countMismatches.some((cm) => cm.actual > cm.expected))
     ) {
       return {
@@ -984,29 +976,25 @@ ins.d-ins {
         replacedCount: 0,
         missing,
         countMismatches,
-        unresolved,
+        unresolved: [...unresolved],
         aborted: true,
       };
     }
 
     // Pass 2: perform replacement
-    let out = raw;
-    let replacedCount = 0;
-    for (const { placeholder, real } of entries) {
-      const hits = hitCounts.get(placeholder) || 0;
-      if (hits === 0) continue;
-      out = out.split(placeholder).join(real);
-      const fwPh = '［' + placeholder.slice(1, -1) + '］';
-      out = out.split(fwPh).join(real);
-      replacedCount += hits;
+    let out = '';
+    let cursor = 0;
+    for (const [start, end, real] of replacements) {
+      out += raw.slice(cursor, start) + real;
+      cursor = end;
     }
 
     return {
-      text: out,
-      replacedCount,
+      text: out + raw.slice(cursor),
+      replacedCount: replacements.length,
       missing,
       countMismatches,
-      unresolved,
+      unresolved: [...unresolved],
       aborted: false,
     };
   }
@@ -1619,7 +1607,7 @@ ins.d-ins {
     if (n * m > MAX_ALIGN_CELLS) {
       // First try bounded duplicate-aware exact Myers diff (preserves 400+ repeated clauses with edits!)
       const myers = alignExactMyersBounded(segOrig, segRev, 128);
-      if (myers) return myers;
+      if (myers) return pairMyersGaps(myers);
       // Unanchored massive rewrite: emit coarse block del + ins instead of bogus index-by-index pairing
       return [
         ...segOrig.map((a) => ({ type: 'del', a, b: '' })),
@@ -1664,6 +1652,26 @@ ins.d-ins {
     return out.reverse();
   }
 
+  function pairMyersGaps(rows) {
+    const out = [];
+    let deleted = [], inserted = [];
+    const flush = () => {
+      if (!deleted.length && !inserted.length) return;
+      for (const row of alignWindowDp(deleted, inserted)) out.push(row);
+      deleted = []; inserted = [];
+    };
+    for (const row of rows) {
+      if (row.type === 'del') deleted.push(row.a);
+      else if (row.type === 'ins') inserted.push(row.b);
+      else {
+        flush();
+        out.push(row);
+      }
+    }
+    flush();
+    return out;
+  }
+
   function alignParagraphs(origParas, revParas) {
     if (origParas.length === revParas.length && origParas.every((p, idx) => p === revParas[idx])) {
       return origParas.map((p) => ({ type: 'pair', a: p, b: p }));
@@ -1686,7 +1694,8 @@ ins.d-ins {
     if (midOrig.length * midRev.length <= MAX_ALIGN_CELLS) {
       if (midOrig.length || midRev.length) out.push(...alignWindowDp(midOrig, midRev));
     } else {
-      const anchors = uniqueExactAnchors(midOrig, midRev);
+      const exact = alignExactMyersBounded(midOrig, midRev, 128);
+      const anchors = exact ? [] : uniqueExactAnchors(midOrig, midRev);
       let prevI = 0, prevJ = 0;
       for (const [ai, aj] of anchors) {
         if (ai > prevI || aj > prevJ) {
@@ -1696,7 +1705,9 @@ ins.d-ins {
         prevI = ai + 1;
         prevJ = aj + 1;
       }
-      if (prevI < midOrig.length || prevJ < midRev.length) {
+      if (exact) {
+        for (const row of pairMyersGaps(exact)) out.push(row);
+      } else if (prevI < midOrig.length || prevJ < midRev.length) {
         out.push(...alignWindowDp(midOrig.slice(prevI), midRev.slice(prevJ)));
       }
     }
@@ -1827,8 +1838,11 @@ ins.d-ins {
         throw new Error(`DOCX OPC 部件名包含非 ASCII 或控制字符：${fname}`);
       }
     }
+    if (fname.toLowerCase() !== '[content_types].xml' && !/^[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/.test(fname)) {
+      throw new Error(`DOCX OPC 部件名包含无效 URI 字符：${fname}`);
+    }
     for (const seg of fname.split('/')) {
-      if (!seg || seg === '.' || seg === '..') {
+      if (!seg || seg.endsWith('.')) {
         throw new Error(`DOCX 包含非法 OPC 路径段：${fname}`);
       }
     }
@@ -1842,9 +1856,10 @@ ins.d-ins {
         (b >= 0x41 && b <= 0x5A) ||
         (b >= 0x61 && b <= 0x7A) ||
         (b >= 0x30 && b <= 0x39) ||
-        b === 0x2D || b === 0x2E || b === 0x5F || b === 0x7E
+        b === 0x2D || b === 0x2E || b === 0x5F || b === 0x7E ||
+        b === 0x2F || b === 0x5C
       ) {
-        throw new Error(`DOCX OPC 部件名包含非规范未保留字符百分号编码：${fname}`);
+        throw new Error(`DOCX OPC 部件名包含禁止的百分号编码：${fname}`);
       }
       pos += 3;
     }
@@ -1931,14 +1946,16 @@ ins.d-ins {
     const cdEnd = cdOff + cdSize;
     if (cdOff > cdLimit || cdEnd > cdLimit) throw new Error('ZIP 中央目录偏移越界（文件已损坏）');
 
-    const dec = new TextDecoder('utf-8');
+    const dec = new TextDecoder('utf-8', { ignoreBOM: true });
     const seenLower = new Set();
     let docEntry = null;
     let ptr = cdOff;
     for (let idx = 0; idx < cdCount; idx++) {
       if (ptr + 46 > cdEnd) throw new Error('ZIP 中央目录截断（文件已损坏）');
       if (dv.getUint32(ptr, true) !== 0x02014b50) throw new Error('ZIP 中央目录签名无效（文件已损坏）');
+      const flags = dv.getUint16(ptr + 8, true);
       const method = dv.getUint16(ptr + 10, true);
+      const crc = dv.getUint32(ptr + 16, true);
       let compSize = dv.getUint32(ptr + 20, true);
       let uncompSize = dv.getUint32(ptr + 24, true);
       const nameLen = dv.getUint16(ptr + 28, true);
@@ -1949,7 +1966,8 @@ ins.d-ins {
       if (ptr + 46 + nameLen + extraLen + commLen > cdEnd) {
         throw new Error('ZIP 中央目录条目越界（文件已损坏）');
       }
-      const fname = dec.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen));
+      const nameBytes = u8.subarray(ptr + 46, ptr + 46 + nameLen);
+      const fname = dec.decode(nameBytes);
       validateOpcMemberName(fname);
       const extraStart = ptr + 46 + nameLen;
       const needUncomp = uncompSize === 0xFFFFFFFF;
@@ -2000,7 +2018,7 @@ ins.d-ins {
       }
       seenLower.add(lowName);
       if (lowName === 'word/document.xml') {
-        docEntry = { method, compSize, uncompSize, localOff };
+        docEntry = { flags, method, crc, compSize, uncompSize, localOff, nameBytes };
       }
     }
     if (ptr !== cdEnd) throw new Error('ZIP 中央目录声明大小与条目实际长度不匹配（文件已损坏）');
@@ -2017,6 +2035,41 @@ ins.d-ins {
     if (dataStart > cdOff || dataStart + docEntry.compSize > cdOff) {
       throw new Error('ZIP 条目数据越界（文件已损坏）');
     }
+    const local = docEntry.localOff;
+    const lName = u8.subarray(local + 30, local + 30 + lNameLen);
+    if (lNameLen !== docEntry.nameBytes.length || lName.some((byte, i) => byte !== docEntry.nameBytes[i]) ||
+        dv.getUint16(local + 6, true) !== docEntry.flags || dv.getUint16(local + 8, true) !== docEntry.method) {
+      throw new Error('ZIP 本地头与中央目录的文件名、标志或压缩方式不一致');
+    }
+    if (!(docEntry.flags & 8)) {
+      let lComp = dv.getUint32(local + 18, true);
+      let lUncomp = dv.getUint32(local + 22, true);
+      if (lComp === 0xFFFFFFFF || lUncomp === 0xFFFFFFFF) {
+        let ep = local + 30 + lNameLen;
+        while (ep + 4 <= dataStart) {
+          const id = dv.getUint16(ep, true);
+          const end = ep + 4 + dv.getUint16(ep + 2, true);
+          ep += 4;
+          if (end > dataStart) throw new Error('ZIP 本地扩展字段截断');
+          if (id === 1) {
+            if (lUncomp === 0xFFFFFFFF) {
+              if (ep + 8 > end) throw new Error('ZIP64 本地头缺少未压缩体积');
+              lUncomp = readUint64LEChecked(dv, ep); ep += 8;
+            }
+            if (lComp === 0xFFFFFFFF) {
+              if (ep + 8 > end) throw new Error('ZIP64 本地头缺少压缩体积');
+              lComp = readUint64LEChecked(dv, ep);
+            }
+            break;
+          }
+          ep = end;
+        }
+      }
+      if (lComp !== docEntry.compSize || lUncomp !== docEntry.uncompSize ||
+          dv.getUint32(local + 14, true) !== docEntry.crc) {
+        throw new Error('ZIP 本地头与中央目录的体积或 CRC 不一致');
+      }
+    }
     const slice = u8.subarray(dataStart, dataStart + docEntry.compSize);
     let docXmlBytes = null;
     if (docEntry.method === 0) {
@@ -2029,7 +2082,10 @@ ins.d-ins {
     } else {
       throw new Error(`不支持的 ZIP 压缩方式: ${docEntry.method}`);
     }
-    const xmlStr = dec.decode(docXmlBytes);
+    if (docXmlBytes.length !== docEntry.uncompSize || crc32(docXmlBytes) !== docEntry.crc) {
+      throw new Error('ZIP 正文实际解压体积或 CRC 与中央目录不一致');
+    }
+    const xmlStr = new TextDecoder('utf-8').decode(docXmlBytes);
     const doc = new DOMParser().parseFromString(xmlStr, 'application/xml');
     if (
       doc.getElementsByTagName('parsererror').length > 0 ||
@@ -2079,17 +2135,19 @@ ins.d-ins {
   }
   function stripMarkdownPlainForDocx(rawText) {
     const text = normalizeDocxExportText(rawText);
-    const m1 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第一部分[：:\s]*修改后的完整文书[^\n]*\n/m);
-    const m2 = text.match(/^\s*(?:#{1,4}\s*|\*\*)?第二部分[：:\s]*可能影响法律含义的修改[^\n]*/m);
-    let sec = text.trim();
-    if (m1 && m2 && m2.index > m1.index + m1[0].length) sec = text.slice(m1.index + m1[0].length, m2.index).trim();
-    else if (m1) sec = text.slice(m1.index + m1[0].length).trim();
-    else if (m2) sec = text.slice(0, m2.index).trim();
-    return sec
-      .replace(/^#{1,6}\s*/gm, '')
+    const m1 = text.match(/^[^\S\n\u2028]*(?:#{1,4}[^\S\n\u2028]*|\*\*)?第一部分(?:[：:]|[^\S\n\u2028])*修改后的完整文书[^\n\u2028]*(?:[\n\u2028]|$)/m);
+    const start = m1 ? m1.index + m1[0].length : 0;
+    const body = text.slice(start);
+    const m2 = body.match(/^[^\S\n\u2028]*(?:#{1,4}[^\S\n\u2028]*|\*\*)?第二部分(?:[：:]|[^\S\n\u2028])*可能影响法律含义的修改[^\n\u2028]*/m);
+    const section = (m2 ? body.slice(0, m2.index) : body)
+      .replace(/^#{1,6}[^\S\n\u2028]*/gm, '')
       .replace(/\*\*(.*?)\*\*/g, '$1')
-      .replace(/`([^`]+)`/g, '$1')
-      .trim();
+      .replace(/`([^`]+)`/g, '$1');
+    if ((m1 || m2) && !section.trim()) throw new Error('未找到可导出的正式文书正文');
+    return trimDocxParagraph(section);
+  }
+  function trimDocxParagraph(s) {
+    return s.replace(/^[^\S\u2028]+|[^\S\u2028]+$/g, '');
   }
   function renderRunTextXml(text, tag) {
     const segs = (text || '').split('\u2028');
@@ -2102,8 +2160,8 @@ ins.d-ins {
     if (mode !== 'clean') assertValidXmlText(normOrig);
     assertValidXmlText(cleanRev);
 
-    const origParas = normOrig.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-    const revParas = cleanRev.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    const origParas = normOrig.split(/\n+/).map(trimDocxParagraph).filter(Boolean);
+    const revParas = cleanRev.split(/\n+/).map(trimDocxParagraph).filter(Boolean);
     const isoDate = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     const author = 'Legal-DeAI';
     const semantic = $('chkSemanticCleanup') ? $('chkSemanticCleanup').checked : true;
@@ -2211,8 +2269,13 @@ ins.d-ins {
           const ops = diffStrings(row.a, row.b, semantic);
           let runs = '';
           for (const o of ops) {
-            if (o.op === 'eq') runs += `<w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r>`;
-            else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(o.text, 'w:delText')}</w:r></w:del>`;
+            if (o.op === 'eq') {
+              const rpr = stA.rpr === stB.rpr ? stB.rpr : stB.rpr.replace(
+                '</w:rPr>',
+                `<w:rPrChange w:id="${revId++}" w:author="${author}" w:date="${isoDate}">${stA.rpr}</w:rPrChange></w:rPr>`,
+              );
+              runs += `<w:r>${rpr}${renderRunTextXml(o.text, 'w:t')}</w:r>`;
+            } else if (o.op === 'del') runs += `<w:del w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stA.rpr}${renderRunTextXml(o.text, 'w:delText')}</w:r></w:del>`;
             else runs += `<w:ins w:id="${revId++}" w:author="${author}" w:date="${isoDate}"><w:r>${stB.rpr}${renderRunTextXml(o.text, 'w:t')}</w:r></w:ins>`;
           }
           bodyXml += `<w:p>${ppr}${runs}</w:p>`;
@@ -2457,7 +2520,7 @@ ins.d-ins {
     let acc = '';
     function flushStreamFrame() {
       if (state.streamRaf) { cancelAnimationFrame(state.streamRaf); state.streamRaf = 0; }
-      const rendered = useRedact ? restoreTextWithReport(acc, runSnapshot).text : acc;
+      const rendered = acc;
       $('revInput').value = rendered;
       $('revMeta').textContent = `非空白字数：${compactLen(rendered)}`;
       if (state.viewMode === 'preview') $('revPreview').innerHTML = renderMarkdown(rendered);
@@ -2519,10 +2582,12 @@ ins.d-ins {
       }
       if (state.streamRaf) { cancelAnimationFrame(state.streamRaf); state.streamRaf = 0; }
       if (useRedact && runSnapshot.entries.length) {
-        const finalRes = restoreTextWithReport(acc, runSnapshot);
+        const finalRes = restoreTextWithReport(acc, runSnapshot, { abortOnCrossSession: true });
         $('revInput').value = finalRes.text;
         updateRevCount(false);
-        if (finalRes.missing.length || finalRes.unresolved.length || finalRes.countMismatches.length) {
+        if (finalRes.aborted) {
+          toast('改稿完成，但占位符异常，未自动还原脱敏信息，请核验');
+        } else if (finalRes.missing.length || finalRes.unresolved.length || finalRes.countMismatches.length) {
           toast(`改稿完成，注意：${finalRes.missing.length} 项未命中、${finalRes.countMismatches.length} 项次数不一致、${finalRes.unresolved.length} 项未解析占位符，请核验`);
         } else {
           toast('改稿完成并已自动还原脱敏信息，可前往“② 离线核验”或“③ 红线导出”');

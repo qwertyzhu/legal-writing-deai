@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_left
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -244,18 +245,24 @@ def _opc_ascii_lower(name: str) -> str:
 
 
 def _read_raw_local_name_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    """Read raw ZIP local-header filename bytes so Windows Python zipfile cannot silently rewrite '\\' to '/'."""
+    """Read and validate the raw local-header filename before using the central name."""
     fp = zf.fp
-    if fp is None:
-        return info.filename.encode("utf-8", errors="replace")
+    if fp is None or not 0 <= info.header_offset <= zf.start_dir - 30:
+        raise TrackChangesError(f"Invalid ZIP local-header offset for {info.filename!r}")
     pos = fp.tell()
     try:
         fp.seek(info.header_offset)
         hdr = fp.read(30)
-        if len(hdr) == 30 and hdr[:4] == b"PK\x03\x04":
-            nlen = int.from_bytes(hdr[26:28], "little")
-            return fp.read(nlen)
-        return info.filename.encode("utf-8", errors="replace")
+        if len(hdr) != 30 or hdr[:4] != b"PK\x03\x04":
+            raise TrackChangesError(f"Invalid ZIP local header for {info.filename!r}")
+        nlen = int.from_bytes(hdr[26:28], "little")
+        xlen = int.from_bytes(hdr[28:30], "little")
+        if info.header_offset + 30 + nlen + xlen + info.compress_size > zf.start_dir:
+            raise TrackChangesError(f"ZIP local entry exceeds archive bounds: {info.filename!r}")
+        raw = fp.read(nlen)
+        if len(raw) != nlen or info.orig_filename != info.filename or raw != info.orig_filename.encode("ascii", errors="replace"):
+            raise TrackChangesError(f"ZIP local and central names differ or are invalid: {info.filename!r}")
+        return raw
     finally:
         fp.seek(pos)
 
@@ -267,8 +274,10 @@ def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None
         raise TrackChangesError(f"DOCX archive contains invalid OPC ZIP member name: {name!r}")
     if any(ord(ch) > 0x7F or ord(ch) < 0x20 for ch in name):
         raise TrackChangesError(f"DOCX archive contains non-ASCII or control char in OPC ZIP member name: {name!r}")
+    if _opc_ascii_lower(name) != "[content_types].xml" and not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]+", name):
+        raise TrackChangesError(f"DOCX archive contains invalid URI characters in OPC member name: {name!r}")
     for seg in name.split("/"):
-        if not seg or seg in (".", ".."):
+        if not seg or seg.endswith("."):
             raise TrackChangesError(f"DOCX archive contains invalid OPC path segment in member name: {name!r}")
     idx = 0
     while True:
@@ -280,8 +289,8 @@ def _validate_opc_member_name(name: str, raw_bytes: bytes | None = None) -> None
         hex_pair = name[idx + 1 : idx + 3]
         if not all(ch in "0123456789abcdefABCDEF" for ch in hex_pair):
             raise TrackChangesError(f"DOCX archive contains invalid percent-escape in OPC member name: {name!r}")
-        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES:
-            raise TrackChangesError(f"DOCX archive contains percent-encoded unreserved char in OPC member name: {name!r}")
+        if int(hex_pair, 16) in _UNRESERVED_ASCII_BYTES | {0x2F, 0x5C}:
+            raise TrackChangesError(f"DOCX archive contains forbidden percent-encoded character in OPC member name: {name!r}")
         idx += 3
 
 
@@ -313,6 +322,9 @@ def _open_zip_bounded(docx_path: Path) -> zipfile.ZipFile:
         except TrackChangesError:
             zf.close()
             raise
+        except _ZIP_DECOMPRESS_ERRORS as exc:
+            zf.close()
+            raise TrackChangesError(f"Cannot read ZIP local header for {info.filename!r}: {exc}") from exc
         low = _opc_ascii_lower(info.filename)
         if low in seen_lower:
             zf.close()
@@ -1303,6 +1315,50 @@ def _align_window_dp(
     return ops
 
 
+def _align_exact_bounded(
+    orig: list[str], rev: list[str], offset: int, max_edits: int = 128,
+) -> list[tuple[str, int | None, int | None]] | None:
+    n, m = len(orig), len(rev)
+    if abs(n - m) > max_edits:
+        return None
+    frontier = {1: 0}
+    trace = []
+    for distance in range(max_edits + 1):
+        trace.append(frontier)
+        next_frontier = {}
+        for k in range(-distance, distance + 1, 2):
+            insertion = k == -distance or (k != distance and frontier[k - 1] < frontier[k + 1])
+            x = frontier[k + 1] if insertion else frontier[k - 1] + 1
+            y = x - k
+            while x < n and y < m and orig[x] == rev[y]:
+                x += 1
+                y += 1
+            next_frontier[k] = x
+            if x == n and y == m:
+                rows: list[tuple[str, int | None, int | None]] = []
+                for d in range(distance, 0, -1):
+                    prev = trace[d]
+                    diag = x - y
+                    insert = diag == -d or (diag != d and prev[diag - 1] < prev[diag + 1])
+                    prev_diag = diag + 1 if insert else diag - 1
+                    px = prev[prev_diag]
+                    py = px - prev_diag
+                    while x > px and y > py:
+                        x -= 1
+                        y -= 1
+                        rows.append(("pair", offset + x, offset + y))
+                    if insert:
+                        y -= 1
+                        rows.append(("insert", None, offset + y))
+                    else:
+                        x -= 1
+                        rows.append(("delete", offset + x, None))
+                rows.extend(("pair", offset + i, offset + i) for i in range(x - 1, -1, -1))
+                return rows[::-1]
+        frontier = next_frontier
+    return None
+
+
 def align_nonempty_paragraphs(
     orig_texts: list[str],
     rev_texts: list[str],
@@ -1336,6 +1392,13 @@ def align_nonempty_paragraphs(
         if mid_orig or mid_rev:
             ops.extend(_align_window_dp(mid_orig, mid_rev, mid_edit, pre, pre))
     else:
+        shared = Counter(mid_orig) & Counter(mid_rev)
+        repeated = {text: count for text, count in shared.items() if count > 1}
+        exact = _align_exact_bounded(mid_orig, mid_rev, pre) if repeated else None
+        if exact is not None and all(typ != "delete" or editable[i] for typ, i, _ in exact):
+            ops.extend(exact)
+            ops.extend(("pair", n - suf + k, m - suf + k) for k in range(suf))
+            return ops
         anchors = _unique_exact_anchors(mid_orig, mid_rev)
         prev_oi = 0
         prev_rj = 0
@@ -1364,6 +1427,10 @@ def align_nonempty_paragraphs(
                     pre + prev_rj,
                 )
             )
+        paired = Counter(orig_texts[i] for typ, i, j in ops[pre:]
+                         if typ == "pair" and i is not None and j is not None and orig_texts[i] == rev_texts[j])
+        if any(paired[text] < count for text, count in repeated.items()):
+            raise TrackChangesError("Cannot safely align repeated paragraphs within the budget; use --edits-json or split the document.")
 
     for k in range(suf):
         ops.append(("pair", n - suf + k, m - suf + k))

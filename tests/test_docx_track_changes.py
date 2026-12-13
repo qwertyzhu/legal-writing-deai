@@ -42,6 +42,46 @@ def _make_sample_docx(path: Path, paragraphs: list[str], *, with_table: bool = F
     return path
 
 
+def test_overbudget_crossed_unique_anchors_preserve_repeated_formatting(tmp_path):
+    repeated = ["双方须按约履行。"] * 499
+    original = ["甲项", *repeated, "乙项"]
+    revised = ["乙项", *repeated, "甲项"]
+    src = _make_sample_docx(tmp_path / "orig.docx", original)
+    doc = Document(src)
+    doc.paragraphs[2].runs[0].bold = True
+    doc.save(src)
+    text = tmp_path / "rev.txt"
+    text.write_text("\n".join(revised), encoding="utf-8")
+    red, clean = tmp_path / "red.docx", tmp_path / "clean.docx"
+    assert tc.main([str(src), str(text), "-o", str(red), "--clean-output", str(clean)]) == 0
+    result = Document(clean)
+    assert [p.text for p in result.paragraphs] == revised
+    assert result.paragraphs[2].runs[0].bold is True
+
+
+def test_bad_local_zip_offset_is_a_controlled_input_error(tmp_path, monkeypatch, capsys):
+    src = _make_sample_docx(tmp_path / "orig.docx", ["安全对照"])
+    original = zipfile.ZipFile.infolist
+
+    def bad_offset(zf):
+        infos = original(zf)
+        infos[0].header_offset = -1
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", bad_offset)
+    assert tc.main([str(src), "--dump-paragraphs", str(tmp_path / "dump.json")]) == 2
+    stderr = capsys.readouterr().err
+    assert "local-header offset" in stderr and "Traceback" not in stderr
+
+
+@pytest.mark.parametrize("part", ["word/a b.bin", "word/a%2Fb.bin", "word/a."])
+def test_review_rejects_noncanonical_opc_parts(tmp_path, part):
+    src = _make_sample_docx(tmp_path / "orig.docx", ["对照"])
+    with zipfile.ZipFile(src, "a") as zf:
+        zf.writestr(part, b"")
+    assert tc.main([str(src), "--dump-paragraphs", str(tmp_path / "dump.json")]) == 2
+
+
 def test_edits_json_redline_comments_and_clean_bidirectional(tmp_path: Path):
     src = _make_sample_docx(
         tmp_path / "orig.docx",
