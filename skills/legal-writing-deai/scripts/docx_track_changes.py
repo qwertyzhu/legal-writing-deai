@@ -1387,20 +1387,6 @@ def _align_exact_gaps(
     return out
 
 
-def _align_unique_anchor_gaps(
-    orig: list[str], rev: list[str], editable: list[bool], offset: int,
-) -> list[tuple[str, int | None, int | None]]:
-    rows: list[tuple[str, int | None, int | None]] = []
-    oi = rj = 0
-    for i, j in [*_unique_exact_anchors(orig, rev), (len(orig), len(rev))]:
-        if i > oi or j > rj:
-            rows.extend(_align_window_dp(orig[oi:i], rev[rj:j], editable[oi:i], offset + oi, offset + rj))
-        if i < len(orig):
-            rows.append(("pair", offset + i, offset + j))
-        oi, rj = i + 1, j + 1
-    return rows
-
-
 def align_nonempty_paragraphs(
     orig_texts: list[str],
     rev_texts: list[str],
@@ -1444,19 +1430,40 @@ def align_nonempty_paragraphs(
             for _, i, j in exact
         ):
             ops.extend(exact)
-        else:
-            try:
-                anchored = _align_unique_anchor_gaps(mid_orig, mid_rev, mid_edit, pre)
-                paired = Counter(orig_texts[i] for typ, i, j in anchored
-                                 if typ == "pair" and i is not None and j is not None and orig_texts[i] == rev_texts[j])
-                if any(paired[text] < count for text, count in repeated.items()):
-                    raise TrackChangesError("Cannot safely align repeated paragraphs within the budget; use --edits-json or split the document.")
-            except TrackChangesError:
-                if exact is None or any(i is not None and not editable[i] and j is None for _, i, j in exact):
-                    raise
-                ops.extend(exact)
-            else:
-                ops.extend(anchored)
+            ops.extend(("pair", n - suf + k, m - suf + k) for k in range(suf))
+            return ops
+        anchors = _unique_exact_anchors(mid_orig, mid_rev)
+        prev_oi = 0
+        prev_rj = 0
+        for ai, aj in anchors:
+            if ai > prev_oi or aj > prev_rj:
+                ops.extend(
+                    _align_window_dp(
+                        mid_orig[prev_oi:ai],
+                        mid_rev[prev_rj:aj],
+                        mid_edit[prev_oi:ai],
+                        pre + prev_oi,
+                        pre + prev_rj,
+                    )
+                )
+            ops.append(("pair", pre + ai, pre + aj))
+            prev_oi = ai + 1
+            prev_rj = aj + 1
+
+        if prev_oi < len(mid_orig) or prev_rj < len(mid_rev):
+            ops.extend(
+                _align_window_dp(
+                    mid_orig[prev_oi:],
+                    mid_rev[prev_rj:],
+                    mid_edit[prev_oi:],
+                    pre + prev_oi,
+                    pre + prev_rj,
+                )
+            )
+        paired = Counter(orig_texts[i] for typ, i, j in ops[pre:]
+                         if typ == "pair" and i is not None and j is not None and orig_texts[i] == rev_texts[j])
+        if any(paired[text] < count for text, count in repeated.items()):
+            raise TrackChangesError("Cannot safely align repeated paragraphs within the budget; use --edits-json or split the document.")
 
     for k in range(suf):
         ops.append(("pair", n - suf + k, m - suf + k))
