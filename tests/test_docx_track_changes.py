@@ -6,6 +6,7 @@ import sys
 import zipfile
 
 from docx import Document
+from docx.oxml import OxmlElement
 from lxml import etree
 import pytest
 
@@ -81,6 +82,30 @@ def test_overbudget_repeated_paragraphs_pair_an_edit_in_a_single_cell(tmp_path):
         root = etree.fromstring(zf.read("word/document.xml"))
     assert root.findtext(f".//{W}tc/{W}p/{W}del/{W}r/{W}delText") == "三"
     assert root.findtext(f".//{W}tc/{W}p/{W}ins/{W}r/{W}t") == "五"
+
+
+def test_overbudget_exact_alignment_preserves_an_unchanged_hyperlink(tmp_path):
+    protected = "请参阅本合同附件一"
+    pad = ["双方须按约履行。"] * 251
+    shared = ["固定甲", *pad, "中间固定段", *pad]
+    original = ["重复条款", "补充四", "补充二", protected, "补充三", *shared, "原结语"]
+    revised = [protected, "重复条款", "补充二", "补充四", "补充一", "重复条款", "请参阅本合同附件二", *shared, "新结语"]
+    doc = Document()
+    for clause in original:
+        para = doc.add_paragraph(clause)
+        if clause == protected:
+            link = OxmlElement("w:hyperlink")
+            link.append(para.runs[0]._r)
+            para._p.append(link)
+    src, text, red, clean = (tmp_path / name for name in ("orig.docx", "rev.txt", "red.docx", "clean.docx"))
+    doc.save(src)
+    text.write_text("\n".join(revised), encoding="utf-8")
+
+    assert tc.main([str(src), str(text), "-o", str(red), "--clean-output", str(clean)]) == 0
+    with zipfile.ZipFile(clean) as zf:
+        root = etree.fromstring(zf.read("word/document.xml"))
+    assert [tc.extract_paragraph_text(p) for p in root.findall(f"{W}body/{W}p")] == revised
+    assert root.findtext(f".//{W}hyperlink/{W}r/{W}t") == protected
 
 
 def test_bad_local_zip_offset_is_a_controlled_input_error(tmp_path, monkeypatch, capsys):

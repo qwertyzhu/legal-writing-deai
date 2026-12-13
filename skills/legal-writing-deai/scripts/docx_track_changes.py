@@ -1425,7 +1425,10 @@ def align_nonempty_paragraphs(
         exact = _align_exact_bounded(mid_orig, mid_rev, pre) if repeated else None
         if exact is not None:
             exact = _align_exact_gaps(exact, orig_texts, rev_texts, editable, pre, n - suf, m - suf)
-        if exact is not None and all(typ != "delete" or editable[i] for typ, i, _ in exact):
+        if exact is not None and all(
+            i is None or editable[i] or (j is not None and orig_texts[i] == rev_texts[j])
+            for _, i, j in exact
+        ):
             ops.extend(exact)
             ops.extend(("pair", n - suf + k, m - suf + k) for k in range(suf))
             return ops
