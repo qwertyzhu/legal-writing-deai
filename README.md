@@ -184,4 +184,4 @@ legal-writing-deai/
 
 - 严禁在公开 Issue 中提交真实案件卷宗、当事人信息或案号；详见 [SECURITY.md](SECURITY.md)。
 - 本项目采用 [Apache License 2.0](LICENSE) 开源，再分发请保留 [NOTICE](NOTICE) 版权署名。
-- 原作者：**lawyer朱思浩（[@qwertyzhu](https://github.com/qwertyzhu)）**。
+- 原作者：**[朱思浩律师（lawyer朱思浩）](https://tianranlaw.com/team/zhu-si-hao)**（[浙江天冉律师事务所](https://tianranlaw.com/)主任｜立足杭州，面向全国代理影视版权、微短剧与 AI 著作权及商事争议诉讼，GitHub [@qwertyzhu](https://github.com/qwertyzhu)｜工具页 [tianranlaw.com/tools](https://tianranlaw.com/tools)）。
